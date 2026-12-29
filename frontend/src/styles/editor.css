@@ -1,0 +1,101 @@
+/* CodeMirror shows the same Markdown styles as the reading view. It measures line boxes, so lines use padding, not margins. */
+
+.rn-cm {
+  flex: 1;
+  min-height: 200px;
+  cursor: text;
+}
+
+/* An untouched page stays empty */
+.rn-cm .cm-editor:not(.cm-focused) .cm-placeholder {
+  opacity: 0;
+}
+
+.rn-cm--source {
+  padding: 16px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  font-family: var(--font-mono);
+  font-size: 13.5px;
+  line-height: 1.65;
+}
+
+.rn-cm--source:focus-within {
+  outline: 1.5px solid var(--electric);
+}
+
+.rn-cm .cm-line.rn-md-h1,
+.rn-cm .cm-line.rn-md-h2,
+.rn-cm .cm-line.rn-md-h3 {
+  margin: 0;
+  padding: 12px 0 4px;
+}
+
+.rn-cm .cm-line.rn-md-quote {
+  padding: 2px 0 2px 16px;
+}
+
+.rn-cm .cm-line.rn-cm-code,
+.rn-cm .cm-line.rn-cm-table {
+  padding: 0 12px;
+  background: var(--sidebar);
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+}
+
+.rn-cm-em {
+  font-style: italic;
+}
+
+.rn-cm-strong {
+  font-weight: 650;
+}
+
+.rn-cm-strike,
+.rn-cm-done {
+  text-decoration: line-through;
+}
+
+.rn-cm-done {
+  color: var(--muted);
+}
+
+.rn-cm-checkbox {
+  display: inline-flex;
+  margin-right: 8px;
+  vertical-align: -2px;
+}
+
+.rn-cm .rn-md-list-bullet {
+  display: inline-block;
+  width: 12px;
+}
+
+.rn-md-link {
+  color: var(--electric);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.rn-md-image {
+  display: block;
+  max-width: 100%;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+}
+
+.rn-md-rule {
+  width: 100%;
+  margin: 4px 0;
+  border: 0;
+  border-top: 1px solid var(--border);
+}
+
+/* Answers of agents are Markdown too */
+div.rn-msg__body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}

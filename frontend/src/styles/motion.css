@@ -1,0 +1,26 @@
+@keyframes rn-arrive {
+  from {
+    opacity: 0.35;
+    transform: translateY(3px);
+  }
+}
+@keyframes rn-turn {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .rn-page {
+    animation: rn-arrive 190ms var(--ease-out);
+  }
+  .rn-agent-indicator:is(.rn-agent-indicator--thinking, .rn-agent-indicator--streaming) {
+    animation: rn-turn 8s linear infinite;
+  }
+}
+[data-reduced-motion='true'] *,
+[data-reduced-motion='true'] *::before,
+[data-reduced-motion='true'] *::after {
+  animation: none !important;
+  transition: none !important;
+  scroll-behavior: auto !important;
+}

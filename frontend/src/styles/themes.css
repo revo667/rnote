@@ -1,0 +1,17 @@
+:root[data-theme='paper'] {
+  color-scheme: light;
+  --canvas: #faf9f4;
+  --sidebar: #efeee8;
+  --surface: #e6e5df;
+  --elevated: #fffefa;
+  --text: #16162b;
+  --muted: #59596b;
+  --border: #cfcec7;
+  --electric: #353dc1;
+  --rn-danger: #a02b2b;
+  --rn-ok: #216346;
+}
+[data-density='comfortable'] {
+  --rn-row-h: 38px;
+  --rn-workspace-pad-y: 32px;
+}

@@ -1,0 +1,17 @@
+{
+  "name": "rnote",
+  "private": true,
+  "license": "MIT",
+  "workspaces": ["frontend"],
+  "scripts": {
+    "dev": "npm run dev -w rnote-frontend",
+    "build": "npm run build -w rnote-frontend",
+    "typecheck": "npm run typecheck -w rnote-frontend",
+    "test": "npm test -w rnote-frontend && cargo test --manifest-path backend/Cargo.toml",
+    "tauri": "tauri",
+    "app": "tauri build --bundles app"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.13.1"
+  }
+}

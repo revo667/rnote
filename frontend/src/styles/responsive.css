@@ -1,0 +1,173 @@
+/* ==========================================================================
+   rnote — Responsive Desktop Breakpoints, Container Queries & Focus Mode
+   Verified targets: 1920px · 1440px · 1280px · <1120px · Focus Mode
+   ========================================================================== */
+
+/* 1920px+ Wide Studio Monitors */
+@media (min-width: 1760px) {
+  :root {
+    --rn-workspace-pad-x: 64px;
+    --rn-workspace-pad-y: 36px;
+  }
+}
+
+/* 1280px Standard Laptop Window (All 4 Panels Coexist Cleanly) */
+@media (max-width: 1380px) {
+  :root {
+    --rn-workspace-pad-x: 28px;
+    --rn-workspace-pad-y: 22px;
+  }
+
+  .rn-shell.has-explorer.has-assistant .rn-shell__explorer {
+    width: clamp(208px, var(--explorer-width, 232px), 252px);
+  }
+
+  .rn-shell.has-explorer.has-assistant .rn-shell__assistant {
+    width: clamp(300px, var(--assistant-width, 320px), 360px);
+  }
+
+  .rn-titlebar__status {
+    display: none;
+  }
+}
+
+/* <1140px Narrow Split-Screen: Explorer Clamps First, Assistant Becomes Sheet */
+@media (max-width: 1140px) {
+  :root {
+    --rn-workspace-pad-x: 24px;
+  }
+
+  .rn-shell__explorer {
+    width: clamp(208px, var(--explorer-width, 220px), 240px);
+  }
+
+  .rn-shell.has-explorer.has-assistant .rn-shell__assistant {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: min(360px, 88vw);
+    border-left: 1px solid var(--border);
+    box-shadow: -20px 0 48px rgba(0, 0, 0, 0.52);
+  }
+
+  .rn-shell.has-explorer.has-assistant .rn-divider--right {
+    display: none;
+  }
+
+  .rn-shell.has-explorer.has-assistant .rn-shell__assistant-backdrop {
+    display: block;
+    position: absolute;
+    inset: 0;
+    z-index: 24;
+    background: rgba(5, 5, 12, 0.42);
+  }
+}
+
+/* <860px Compact Window */
+@media (max-width: 860px) {
+  .rn-titlebar__traffic-spacer {
+    width: 48px;
+  }
+
+  .rn-titlebar__search-pill span:first-of-type {
+    display: none;
+  }
+
+  .rn-shell__assistant {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: min(360px, 92vw);
+    border-left: 1px solid var(--border);
+    box-shadow: -20px 0 48px rgba(0, 0, 0, 0.52);
+  }
+
+  .rn-divider--right {
+    display: none;
+  }
+}
+
+/* Distraction-Free Focus Mode */
+.rn-shell.is-focus-mode .rn-page {
+  padding-top: 36px;
+}
+
+.rn-shell.is-focus-mode .rn-editor {
+  margin: 0 auto;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Workspace Container Queries (Adapts to Actual Center Column Width!)        */
+/* Ensures views stay spacious when both Explorer & AI Panel are open at 1280 */
+/* -------------------------------------------------------------------------- */
+
+@container workspace (max-width: 960px) {
+  .rn-ai-studio {
+    grid-template-columns: 220px minmax(0, 1fr);
+  }
+
+  .rn-ai-studio__approvals {
+    grid-column: 1 / -1;
+    padding-left: 0;
+    padding-top: 16px;
+    border-left: 0;
+    border-top: 1px solid var(--border);
+  }
+
+  .rn-calendar-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .rn-calendar-inspector {
+    padding-left: 0;
+    padding-top: 16px;
+    border-left: 0;
+    border-top: 1px solid var(--border);
+  }
+}
+
+@container workspace (max-width: 760px) {
+  .rn-today__grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 28px;
+  }
+
+  .rn-today__aside {
+    padding-left: 0;
+    padding-top: 20px;
+    border-left: 0;
+    border-top: 1px solid var(--border);
+  }
+
+  .rn-bucket-tabs {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .rn-search-results,
+  .rn-settings-layout,
+  .rn-ai-studio {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .rn-week-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .rn-week-col {
+    min-height: 180px;
+  }
+}
+
+/* Reduced Motion Accessibility */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

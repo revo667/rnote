@@ -1,0 +1,177 @@
+/* A slim bar with its own room at the edge. `scrollbar-width` would bring back the system's bar, which covers the text. */
+::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+::-webkit-scrollbar-track,
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--text) 20%, transparent);
+}
+::-webkit-scrollbar-thumb:hover,
+::-webkit-scrollbar-thumb:active {
+  background: color-mix(in srgb, var(--text) 40%, transparent);
+}
+.rn-shell__rail,
+.rn-space-banner,
+.rn-today__plate-art {
+  position: relative;
+  isolation: isolate;
+}
+.rn-shell__rail::before,
+.rn-space-banner::before,
+.rn-today__plate-art::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.82' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Cpath fill='%23fff' filter='url(%23n)' d='M0 0h180v180H0z'/%3E%3C/svg%3E");
+  opacity: 0.09;
+}
+.rn-today__plate-art::after {
+  opacity: 0.36;
+  mix-blend-mode: screen;
+}
+.rn-print {
+  display: block;
+  width: 100%;
+  max-height: 155px;
+  border-radius: var(--radius-md);
+}
+.rn-print--today {
+  height: clamp(136px, 20cqw, 208px);
+  max-height: none;
+}
+.rn-icon {
+  flex: none;
+  vertical-align: middle;
+}
+.rn-rail__brand-btn img {
+  width: 30px;
+  height: 30px;
+}
+.rn-space-banner {
+  --angle: 12deg;
+  background-image: repeating-linear-gradient(var(--angle), transparent 0 2px, #ffffff08 2px 3px);
+}
+.rn-space-banner--grid {
+  --angle: 45deg;
+}
+.rn-space-banner--prism {
+  --angle: 115deg;
+}
+.rn-space-banner--horizon {
+  --angle: -3deg;
+}
+.rn-space-banner.is-active {
+  background:
+    repeating-linear-gradient(var(--angle), transparent 0 2px, #ffffff0c 2px 3px),
+    radial-gradient(ellipse at 75% 100%, #5354ec, transparent 65%), #2426a6;
+  border-color: #565de4;
+}
+.rn-space-banner.is-active :is(.rn-space-banner__sub, button) {
+  color: #f4f4ff;
+}
+.rn-space-banner__orb {
+  background:
+    repeating-radial-gradient(ellipse 42px 17px at 30% 0%, transparent 0 2px, #11135b66 2px 3px),
+    radial-gradient(circle at 30% 25%, #ebf3ff, #8ca4ff 29%, #272bbc 54%, #050524 75%);
+  transform: rotate(var(--angle));
+}
+.rn-space-banner--grid .rn-space-banner__orb {
+  background:
+    radial-gradient(circle at 40% 24%, transparent, #09092c 83%),
+    repeating-conic-gradient(#fff 0 25%, #5f86ee 0 50%) 0 0/7px 7px;
+}
+/* An open menu lies over the cards below, in its own colors */
+.rn-space-banner:has(.rn-menu__popover) {
+  z-index: 5;
+}
+.rn-space-banner .rn-menu__popover button.rn-menu__item {
+  color: var(--text);
+}
+/* Colors people pick for spaces and folders */
+[data-color='cobalt'] { --tint: #4147e0; }
+[data-color='sky'] { --tint: #1f7fc4; }
+[data-color='teal'] { --tint: #0f8a86; }
+[data-color='green'] { --tint: #23854a; }
+[data-color='amber'] { --tint: #a97708; }
+[data-color='orange'] { --tint: #c2591a; }
+[data-color='red'] { --tint: #c23a42; }
+[data-color='pink'] { --tint: #bd3d86; }
+[data-color='violet'] { --tint: #7f48d0; }
+[data-color='slate'] { --tint: #606a80; }
+.rn-space-banner[data-color] {
+  background:
+    repeating-linear-gradient(var(--angle), transparent 0 2px, #ffffff0c 2px 3px),
+    radial-gradient(ellipse at 75% 100%, var(--tint), transparent 65%), color-mix(in srgb, var(--tint) 62%, #06061a);
+  border-color: color-mix(in srgb, var(--tint) 80%, #fff);
+  color: #fff;
+}
+.rn-space-banner[data-color] :is(.rn-space-banner__sub, button) {
+  color: #f8f8ff;
+}
+.rn-space-banner[data-color].is-active {
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--tint) 55%, #fff);
+}
+.rn-space-banner[data-color] .rn-space-banner__orb {
+  background:
+    repeating-radial-gradient(ellipse 42px 17px at 30% 0%, transparent 0 2px, #0000002e 2px 3px),
+    radial-gradient(circle at 30% 25%, #fff, color-mix(in srgb, var(--tint) 55%, #fff) 29%, var(--tint) 54%, color-mix(in srgb, var(--tint) 25%, #000) 78%);
+}
+/* The icon stays upright and readable on a plain disc */
+.rn-space-banner .rn-space-banner__orb.has-icon {
+  display: grid;
+  place-items: center;
+  transform: none;
+  background: radial-gradient(circle at 32% 20%, #ffffff40, transparent 60%), color-mix(in srgb, var(--tint, var(--cobalt)) 55%, #06061a);
+  color: #fff;
+}
+.rn-tree__folder-icon[data-color],
+.rn-look__row[data-color] .rn-tree__folder-icon {
+  color: color-mix(in srgb, var(--tint) 65%, var(--text));
+}
+.rn-agent-indicator {
+  border: 0;
+  background: repeating-conic-gradient(var(--electric) 0deg 5deg, transparent 6deg 18deg);
+}
+.rn-agent-indicator__core {
+  box-shadow: 0 0 0 2px var(--sidebar);
+  background: var(--text);
+}
+.rn-agent-indicator--offline {
+  filter: grayscale(1);
+  opacity: 0.55;
+}
+.rn-agent-indicator--awaiting_approval {
+  outline: 1px solid var(--electric);
+  outline-offset: 2px;
+}
+@container workspace (max-width:760px) {
+  .rn-today__plate-meta .rn-mono-note {
+    display: none;
+  }
+}
+.rn-preview-notice {
+  position: fixed;
+  bottom: 20px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: var(--text);
+  color: var(--canvas);
+  padding: 10px 18px;
+  border-radius: 8px;
+  z-index: 200;
+}
+@container workspace (max-width:690px) {
+  .rn-today__actions > button:first-child:not(:only-child) {
+    display: none;
+  }
+  .rn-today__header {
+    gap: 10px;
+  }
+}
