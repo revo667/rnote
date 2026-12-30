@@ -48,6 +48,7 @@ export interface CalendarViewProps {
   onDeleteEvent?: (eventId: string) => void
   onToggleTask?: (taskId: string) => void
   onOpenNote?: (noteId: string) => void
+  onOpenPlan?: (planId: string) => void
   onImportICS?: () => void
   onExportICS?: () => void
   onRetry?: () => void
@@ -69,6 +70,7 @@ export function CalendarView({
   onDeleteEvent,
   onToggleTask,
   onOpenNote,
+  onOpenPlan,
   onImportICS,
   onExportICS,
   onRetry,
@@ -567,8 +569,8 @@ export function CalendarView({
                     [[{ev.linkedNoteTitle}]]
                   </button>
                 )}
-                <button type="button" className="rn-link-btn" onClick={() => openDialog(ev)}>
-                  Edit event
+                <button type="button" className="rn-link-btn" onClick={() => (ev.planId ? onOpenPlan?.(ev.planId) : openDialog(ev))}>
+                  {ev.planId ? 'Open plan' : 'Edit event'}
                 </button>
               </div>
             ))}

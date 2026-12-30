@@ -27,6 +27,7 @@ import type {
   Space,
   TaskItem,
 } from '../design/types'
+import type { RoadmapDocument } from '../features/planning/roadmap/types'
 import { addDays, agoLabel, dayLabel, wallClock } from './dates'
 import { around, countWords, excerptOf, findMention, linkKeys, tagsOf, taskTitle, titleKey } from './text'
 
@@ -47,7 +48,7 @@ const IMAGE = /\.(png|jpe?g|gif|webp|svg|avif|heic)$/i
 
 export const isImage = (name: string) => IMAGE.test(name)
 
-const toAttachment = ({ id, name, size }: AttachmentRecord): NoteAttachment => ({
+export const toAttachment = ({ id, name, size }: AttachmentRecord): NoteAttachment => ({
   id,
   name,
   kind: isImage(name) ? 'image' : /\.pdf$/i.test(name) ? 'pdf' : /\.(md|markdown)$/i.test(name) ? 'markdown' : 'file',
@@ -169,6 +170,34 @@ export function toEvents(events: EventRecord[], notes: Map<string, NoteRecord>):
     }
   }
   return items.sort((a, b) => a.date.localeCompare(b.date) || a.startTime.localeCompare(b.startTime))
+}
+
+/** The first day and the deadline of every stage, and the milestones */
+export function roadmapDates(roadmaps: RoadmapDocument[], timezone: string): CalendarEventItem[] {
+  return roadmaps.flatMap((plan) => {
+    const item = (key: string, date: string, title: string, category: CalendarEventItem['category']): CalendarEventItem => ({
+      id: `${key}@${date}`,
+      eventId: key,
+      planId: plan.id,
+      title,
+      date,
+      startTime: '00:00',
+      endTime: '24:00',
+      allDay: true,
+      timezone,
+      category,
+      spaceId: plan.spaceId,
+      notes: plan.title,
+    })
+    return [
+      ...plan.stages.flatMap(({ id, title, startDate, endDate }) =>
+        startDate && startDate === endDate
+          ? [item(id, startDate, title, 'deadline')]
+          : [startDate && item(`${id}-start`, startDate, `Start: ${title}`, 'deep-work'), endDate && item(`${id}-end`, endDate, `Due: ${title}`, 'deadline')].filter((x) => !!x),
+      ),
+      ...plan.milestones.map((m) => item(m.id, m.targetDate, `${m.completedAt ? '◆' : '◇'} ${m.title}`, 'deadline')),
+    ]
+  })
 }
 
 export const timeLabel = (event: CalendarEventItem) => (event.allDay ? 'All day' : `${event.startTime}–${event.endTime}`)

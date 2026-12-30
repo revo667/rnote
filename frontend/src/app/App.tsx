@@ -19,7 +19,7 @@ import {
 } from '../design/types'
 import { addDays, momentOf, todayIn } from '../domain/dates'
 import { addTag, linkMention, removeTag, titleKey } from '../domain/text'
-import { backlinksOf, nearestEvent, timeLabel, toEvents, toFolders, toNote, toNotification, toSpaces, toTask } from '../domain/views'
+import { backlinksOf, nearestEvent, roadmapDates, timeLabel, toEvents, toFolders, toNote, toNotification, toSpaces, toTask } from '../domain/views'
 import { AIWorkspace } from '../features/ai/AIWorkspace'
 import { CalendarView } from '../features/calendar/CalendarView'
 import { NotesView } from '../features/notes/NotesView'
@@ -27,6 +27,12 @@ import { NotificationsView } from '../features/notifications/NotificationsView'
 import { SearchView } from '../features/search/SearchView'
 import { SettingsView, type SettingsSectionId } from '../features/settings/SettingsView'
 import { TasksView } from '../features/tasks/TasksView'
+import { useStudyTimer } from '../features/planning/academic/timer'
+import { planDates } from '../features/planning/logic'
+import { PlanningView, usePlanning } from '../features/planning/PlanningView'
+import { PLANNING_TEMPLATE_CATALOG } from '../features/planning/types'
+import { planItems, type PlanItem } from '../features/planning/summary'
+import { TodayPlans } from '../features/planning/TodayPlans'
 import { TodayView } from '../features/today/TodayView'
 import * as vault from '../stores/vault'
 import { ConfirmDialog, LookDialog, type ConfirmRequest, type LookRequest } from './dialogs'
@@ -39,6 +45,7 @@ const titles: Record<ViewId, string> = {
   tasks: 'Tasks',
   calendar: 'Calendar',
   ai: 'AI Workspace',
+  planning: 'Planning',
   search: 'Search',
   notifications: 'Notifications',
   settings: 'Settings',
@@ -117,6 +124,7 @@ function Workspace() {
   const [threadId, setThread] = useState<string | null>(saved?.threadId ?? data.threads[0]?.id ?? null)
   const [palette, setPalette] = useState(false)
   const [target, setTarget] = useState<{ id: string } | null>(null)
+  const planning = usePlanning(spaceId)
   const [calendarDate, setCalendarDate] = useState<string | undefined>()
   const [section, setSection] = useState<SettingsSectionId>()
   const [tag, setTag] = useState<string | null>(null)
@@ -131,6 +139,9 @@ function Workspace() {
   const plainNotes = useMemo(() => data.notes.map((n) => toNote(n, timezone)), [data.notes, timezone, minute])
   const tasks = useMemo(() => data.tasks.map((t) => toTask(t, byId, today)), [data.tasks, byId, today])
   const events = useMemo(() => toEvents(data.events, byId), [data.events, byId])
+  const calendarItems = useMemo(() => [...events, ...roadmapDates(data.roadmaps, timezone), ...planDates(data.records, today, timezone)], [events, data.roadmaps, data.records, today, timezone])
+  const plans = useMemo(() => planItems(data.records.plans, data.roadmaps), [data.records.plans, data.roadmaps])
+  useStudyTimer()
   const alerts = useMemo(
     () => data.notifications.filter((n) => !n.snoozedUntil).map((n) => toNotification(n, timezone)),
     [data.notifications, timezone, minute],
@@ -146,7 +157,7 @@ function Workspace() {
   const activeNote = notes.find((n) => n.id === activeNoteId)
   const daily = plainNotes.find((n) => n.dailyDate === today && !n.trashed)
 
-  const assistant = useAssistant({ spaceId, timezone, today, threadId, onThreadChange: setThread, notes: plainNotes, tasks, events, activeNoteId })
+  const assistant = useAssistant({ spaceId, timezone, today, threadId, onThreadChange: setThread, notes: plainNotes, tasks, events, plans, activeNoteId })
 
   /* ---- Moving around ---- */
 
@@ -190,6 +201,7 @@ function Workspace() {
     setPalette(true)
   }
   const openMention = (item: ContextMention) => {
+    if (item.kind === 'plan') return openPlan(item.id)
     const view = item.kind === 'note' ? 'notes' : item.kind === 'task' ? 'tasks' : 'calendar'
     if (item.id === `all-${item.kind}`) navigate(view)
     else if (view === 'notes') openNote(item.id)
@@ -238,7 +250,7 @@ function Workspace() {
     if (!into) return
     setConfirming({
       title: 'Delete this space?',
-      detail: `“${spaces.find((s) => s.id === id)?.name}” is deleted. Its notes, folders, tasks and events move to “${into.name}”.`,
+      detail: `“${spaces.find((s) => s.id === id)?.name}” is deleted. Its notes, folders, tasks, events and plans move to “${into.name}”.`,
       action: 'Delete space',
       onConfirm: () => void vault.deleteSpace(id, into.id),
     })
@@ -251,6 +263,33 @@ function Workspace() {
     onRestoreFromTrash: (id: string) => vault.updateNote(id, { trashed: false }),
     onDeleteForever: deleteForever,
   }
+
+  /* ---- Planning ---- */
+
+  const openPlan = (id: string) => {
+    const plan = plans.find((p) => p.id === id)
+    if (plan) {
+      setSpace(plan.spaceId)
+      planning.select(id)
+    }
+    navigate('planning')
+  }
+  const deletePlan = (plan: PlanItem) =>
+    setConfirming(
+      plan.template === 'roadmap'
+        ? {
+            title: 'Delete this roadmap?',
+            detail: `“${plan.title}”, its stages, milestones and attachments are deleted. Linked tasks and notes stay. This cannot be undone.`,
+            action: 'Delete roadmap',
+            onConfirm: () => void vault.deleteRoadmap(plan.id),
+          }
+        : {
+            title: 'Delete this plan?',
+            detail: `“${plan.title}” and everything in it are deleted. Linked notes, tasks and events stay. This cannot be undone.`,
+            action: 'Delete plan',
+            onConfirm: () => void vault.deleteRecords([{ table: 'plans', id: plan.id }]),
+          },
+    )
 
   /* ---- Tasks ---- */
 
@@ -288,6 +327,27 @@ function Workspace() {
           onSelect: () => navigate(view),
         })),
         { id: 'new', group: 'Notes', title: 'New note', icon: 'plus', shortcut: ['⌘', 'N'], onSelect: () => createNote() },
+        ...PLANNING_TEMPLATE_CATALOG.map(({ id, name, tagline }): CommandAction => ({
+          id: 'new-' + id,
+          group: 'Workspace',
+          title: `New ${name}`,
+          icon: 'planning',
+          keywords: 'Planning ' + tagline,
+          onSelect: () => {
+            navigate('planning')
+            planning.select(null)
+            planning.create(id)
+          },
+        })),
+        ...plans.map((plan): CommandAction => ({
+          id: 'plan-' + plan.id,
+          group: 'Workspace',
+          title: plan.title,
+          subtitle: 'Planning · ' + plan.kind,
+          icon: 'planning',
+          onSelect: () => openPlan(plan.id),
+        })),
+        { id: 'sync', group: 'Workspace', title: 'Sync & Backup', icon: 'settings', keywords: 'icloud google proton drive restore', onSelect: () => { navigate('settings'); setSection('sync') } },
         { id: 'daily', group: 'Notes', title: 'Open today’s daily note', icon: 'today', onSelect: () => openNote(vault.dailyNote(today)) },
         { id: 'import', group: 'Notes', title: 'Import notes', icon: 'upload', keywords: 'obsidian apple notes notion evernote bear keep markdown', onSelect: openImport },
         ...plainNotes
@@ -416,7 +476,7 @@ function Workspace() {
       else if (key === '\\') patch({ explorerOpen: !layout.explorerOpen })
       else if (key === 'enter' && e.shiftKey) patch({ focusMode: !layout.focusMode })
       else if (key === 'f' && e.shiftKey) navigate('search')
-      else if (/^[1-5]$/.test(key) && !e.shiftKey) navigate(views[Number(key) - 1])
+      else if (/^[1-6]$/.test(key) && !e.shiftKey) navigate(views[Number(key) - 1])
       else return
       e.preventDefault()
     }
@@ -443,6 +503,8 @@ function Workspace() {
         return (
           <TodayView
             {...shared}
+            events={calendarItems}
+            plans={<TodayPlans tasks={tasks} today={today} onOpen={openPlan} />}
             dailyNote={daily}
             onDailyChange={(content) => void vault.dailyNote(today, content)}
             onOpenDaily={() => openNote(vault.dailyNote(today))}
@@ -519,6 +581,8 @@ function Workspace() {
           <CalendarView
             {...shared}
             target={target}
+            events={calendarItems}
+            onOpenPlan={openPlan}
             records={data.events}
             initialDate={calendarDate}
             timezone={timezone}
@@ -530,6 +594,24 @@ function Workspace() {
             onDeleteEvent={(id) => void vault.deleteEvent(id)}
             onImportICS={() => void vault.importIcs(spaceId)}
             onExportICS={() => void vault.exportIcs()}
+          />
+        )
+      case 'planning':
+        return (
+          <PlanningView
+            {...shared}
+            library={planning}
+            timezone={timezone}
+            onDelete={deletePlan}
+            onOpenEvent={(id) => jump('calendar', id)}
+            onAskAI={(text, mentions = []) => suggest(text, mentions)}
+            onConfirm={setConfirming}
+            onOpenTask={(id) => jump('tasks', id)}
+            onOpenCalendarDate={(date) => { navigate('calendar'); setCalendarDate(date) }}
+            onGenerateWithAI={(hint) => suggest(
+              'Draft a roadmap with stages, dates and milestones for ' + (hint || 'my project') + '. Wait for approval.',
+              [],
+            )}
           />
         )
       case 'ai':
@@ -572,6 +654,7 @@ function Workspace() {
               if (alert) vault.markRead(alert.id, true)
               if (view === 'ai' && id) setThread(id)
               if (view === 'notes' && id) openNote(id)
+              else if (view === 'planning' && id) openPlan(id)
               else if ((view === 'tasks' || view === 'calendar') && id) jump(view, id)
               else navigate(view)
             }}
@@ -588,6 +671,7 @@ function Workspace() {
             key={section}
             initialSection={section}
             imports={{ spaces, spaceId, onImport: vault.importNotes }}
+            sync={{ spaces, onConfirm: setConfirming }}
             preferences={prefs}
             onUpdatePreferences={vault.setPreferences}
             themeMode={theme}

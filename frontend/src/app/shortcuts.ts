@@ -8,6 +8,7 @@ export const SHORTCUTS: ShortcutBinding[] = [
   { id: 'sc-tasks', category: 'Navigation', label: 'Go to Tasks', keys: ['⌘', '3'] },
   { id: 'sc-calendar', category: 'Navigation', label: 'Go to Calendar', keys: ['⌘', '4'] },
   { id: 'sc-ai-view', category: 'Navigation', label: 'Go to AI Workspace', keys: ['⌘', '5'] },
+  { id: 'sc-planning', category: 'Navigation', label: 'Go to Planning', keys: ['⌘', '6'] },
   { id: 'sc-search', category: 'Navigation', label: 'Go to Full-Text Search', keys: ['⌘', '⇧', 'F'] },
   { id: 'sc-explorer', category: 'Panels', label: 'Toggle Explorer Panel', keys: ['⌘', '\\'] },
   { id: 'sc-assistant', category: 'Panels', label: 'Toggle AI Assistant Panel', keys: ['⌘', 'J'] },

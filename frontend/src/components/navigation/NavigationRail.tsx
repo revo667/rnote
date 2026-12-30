@@ -17,6 +17,7 @@ const PRIMARY_ITEMS: RailItem[] = [
   { id: 'tasks', label: 'Tasks', icon: 'tasks', shortcut: ['⌘', '3'] },
   { id: 'calendar', label: 'Calendar', icon: 'calendar', shortcut: ['⌘', '4'] },
   { id: 'ai', label: 'AI Workspace', icon: 'ai', shortcut: ['⌘', '5'] },
+  { id: 'planning', label: 'Planning', icon: 'planning', shortcut: ['⌘', '6'] },
   { id: 'search', label: 'Search Vault', icon: 'search', shortcut: ['⌘', '⇧', 'F'] },
 ]
 

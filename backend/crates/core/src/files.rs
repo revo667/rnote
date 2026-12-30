@@ -33,14 +33,20 @@ impl Vault {
         self.dir.join("attachments").join(file_name(id))
     }
 
-    pub async fn add_attachment(&self, id: &str, note_id: &str, name: &str, base64: &str) -> Result<Changes> {
+    /// Returns the size in bytes.
+    pub(crate) fn store_file(&self, id: &str, base64: &str) -> Result<usize> {
         let data = STANDARD.decode(base64).map_err(|_| Error::msg("The attachment could not be read."))?;
         if data.len() > MAX_ATTACHMENT {
             return Err(Error::msg("Attachments can be up to 25 MB."));
         }
         std::fs::write(self.attachment_path(id), &data)?;
+        Ok(data.len())
+    }
+
+    pub async fn add_attachment(&self, id: &str, note_id: &str, name: &str, base64: &str) -> Result<Changes> {
+        let size = self.store_file(id, base64)?;
         let mut c = self.pool.acquire().await?;
-        sqlx::query("INSERT INTO attachments VALUES (?, ?, ?, ?, ?)").bind(id).bind(note_id).bind(file_name(name)).bind(data.len() as i64).bind(now()).execute(&mut *c).await?;
+        sqlx::query("INSERT INTO attachments VALUES (?, ?, ?, ?, ?)").bind(id).bind(note_id).bind(file_name(name)).bind(size as i64).bind(now()).execute(&mut *c).await?;
         Ok(Changes { notes: vec![notes::one(&mut c, note_id).await?], ..Default::default() })
     }
 
@@ -50,10 +56,11 @@ impl Vault {
 
     /// Copies the attachment out under its own name, so other apps know its type.
     pub async fn open_copy(&self, id: &str, dir: &Path) -> Result<PathBuf> {
-        let name: String = sqlx::query_scalar("SELECT name FROM attachments WHERE id = ?").bind(id).fetch_one(&self.pool).await?;
+        let sql = "SELECT name FROM attachments WHERE id = ?1 UNION ALL SELECT a.value ->> '$.name' FROM roadmap_stages s, json_each(s.attachments) a WHERE a.value ->> '$.id' = ?1 LIMIT 1";
+        let name: String = sqlx::query_scalar(sql).bind(id).fetch_one(&self.pool).await?;
         let dir = dir.join(file_name(id));
         std::fs::create_dir_all(&dir)?;
-        let path = dir.join(name);
+        let path = dir.join(file_name(&name));
         std::fs::copy(self.attachment_path(id), &path)?;
         Ok(path)
     }

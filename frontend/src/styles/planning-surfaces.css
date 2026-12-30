@@ -1,0 +1,53 @@
+.rn-plan-print {
+  width: 100%;
+  display: block;
+  height: clamp(98px, 15cqw, 170px);
+  border-radius: var(--radius-md);
+  background: #24289d;
+  color: #d3d8ff;
+}
+.rn-plan-card:disabled .rn-plan-print {
+  height: clamp(64px, 9cqw, 105px);
+  background: #17194c;
+  color: #8e9be9;
+}
+.rn-rm-cover .rn-plan-print {
+  height: clamp(84px, 12cqw, 130px);
+}
+.rn-dialog:has(.rn-rm-setup) .rn-dialog__body {
+  max-height: 68vh;
+  overflow: auto;
+}
+.rn-rm-setup__grid > * {
+  min-width: 0;
+}
+@media (max-width: 700px) {
+  .rn-dialog .rn-rm-setup__grid {
+    grid-template-columns: 1fr;
+  }
+}
+@media (min-width: 701px) {
+  .rn-dialog .rn-rm-setup__grid {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr);
+  }
+  .rn-dialog .rn-rm-setup__options {
+    max-height: 54vh;
+    overflow-y: auto;
+  }
+  .rn-dialog .rn-rm-tpl-item {
+    flex: none;
+  }
+}
+.rn-dialog .rn-rm-setup__filter-row,
+.rn-dialog .rn-rm-setup__foot {
+  flex-wrap: wrap;
+}
+.rn-dialog .rn-rm-setup__foot button {
+  white-space: normal;
+  height: auto;
+  min-height: 32px;
+  overflow-wrap: anywhere;
+}
+.rn-rm-setup__preview-col {
+  overflow-wrap: anywhere;
+}

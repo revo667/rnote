@@ -10,6 +10,7 @@ const VIEW_LABELS: Record<ViewId, string> = {
   tasks: 'Tasks',
   calendar: 'Calendar',
   ai: 'AI Workspace',
+  planning: 'Planning',
   search: 'Search',
   notifications: 'Notifications',
   settings: 'Settings',

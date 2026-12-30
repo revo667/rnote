@@ -1,5 +1,6 @@
 use crate::{
     calendar::date_time,
+    planning::roadmap::NOTIFY_BEFORE_DAYS,
     text,
     vault::{Changes, Result, Vault, now, timezone},
 };
@@ -85,9 +86,36 @@ impl Vault {
             found.extend(add(&mut tx, new).await?);
         }
 
+        for roadmap in crate::planning::roadmap::all(&mut tx).await? {
+            for m in roadmap.milestones.iter().filter(|m| m.completed_at.is_none()) {
+                let due = date_time(&m.target_date, "09:00")?;
+                let begin = due - Duration::days(m.notify_before_days.unwrap_or(NOTIFY_BEFORE_DAYS).clamp(0, 365));
+                if clock < begin || m.target_date < today {
+                    continue;
+                }
+                let when = if m.target_date == today { "Today".into() } else { format!("On {}", m.target_date) };
+                let key = format!("milestone:{}:{}", m.id, m.target_date);
+                let title = format!("Milestone: {}", m.title);
+                found.extend(add(&mut tx, New { key, kind: "reminder", title, detail: format!("{when} · {}", roadmap.title), view: "planning", target: &roadmap.id }).await?);
+            }
+        }
+
+        let sql = "SELECT e.id, e.title, e.date, e.time, e.reminder, c.name, c.plan_id FROM exams e JOIN courses c ON c.id = e.course_id WHERE e.reminder IS NOT NULL AND e.date >= ?";
+        let exams: Vec<(String, String, String, Option<String>, i64, String, String)> = sqlx::query_as(sql).bind(&today).fetch_all(&mut *tx).await?;
+        for (id, title, date, time, days, course, plan) in exams {
+            if clock < date_time(&date, "09:00")? - Duration::days(days) {
+                continue;
+            }
+            let when = if date == today { "Today".into() } else { format!("On {date}") };
+            let at = time.map_or(String::new(), |t| format!(" at {t}"));
+            found.extend(add(&mut tx, New { key: format!("exam:{id}:{date}"), kind: "reminder", title: format!("Exam: {title}"), detail: format!("{when}{at} · {course}"), view: "planning", target: &plan }).await?);
+        }
+
         let gone = sqlx::query(
             "DELETE FROM notifications WHERE (target_view = 'tasks' AND target_id NOT IN (SELECT id FROM tasks WHERE completed_at IS NULL AND deleted_at IS NULL))
-             OR (target_view = 'calendar' AND target_id NOT IN (SELECT id FROM events))",
+             OR (target_view = 'calendar' AND target_id NOT IN (SELECT id FROM events))
+             OR (target_view = 'planning' AND key NOT IN (SELECT 'milestone:' || id || ':' || target_date FROM roadmap_milestones WHERE completed_at IS NULL
+                 UNION ALL SELECT 'exam:' || id || ':' || date FROM exams WHERE reminder IS NOT NULL))",
         )
         .execute(&mut *tx)
         .await?

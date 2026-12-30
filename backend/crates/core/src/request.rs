@@ -2,6 +2,11 @@ use crate::{
     calendar::EventInput,
     chats::ThreadInput,
     notes::{Look, NewNote, NotePatch, Placed},
+    planning::{
+        records::{Removal, Save},
+        roadmap::{Roadmap, SavedTemplate},
+    },
+    sync::{Choice, Config, NewTarget, Schedule},
     tasks::{NewTask, TaskPatch},
     vault::{Changes, Error, Result, Vault},
 };
@@ -15,7 +20,8 @@ use serde_json::Value;
 pub enum Request {
     Load,
     CreateNote(NewNote),
-    SaveNote { id: String, content: String },
+    /// `rev` is the `syncRev` the interface had when the edit began
+    SaveNote { id: String, content: String, rev: Option<i64> },
     RenameNote { id: String, title: String },
     UpdateNote { id: String, patch: NotePatch },
     PurgeNote { id: String },
@@ -36,6 +42,26 @@ pub enum Request {
     DeleteTask { id: String },
     SaveEvent(EventInput),
     DeleteEvent { id: String },
+    /// The whole roadmap, in place of the stored one
+    SaveRoadmap { roadmap: Roadmap, rev: Option<i64> },
+    DeleteRoadmap { id: String },
+    SaveRoadmapTemplate(SavedTemplate),
+    DeleteRoadmapTemplate { id: String },
+    /// Rows of the other plans. What belongs to a deleted row goes with it.
+    ChangeRecords { save: Vec<Save>, delete: Vec<Removal> },
+    SyncState,
+    SetSync(Config),
+    AddTarget(NewTarget),
+    SetTarget { id: String, schedule: Schedule },
+    UnlockTarget { id: String, password: String },
+    /// The files in the folder stay
+    RemoveTarget { id: String },
+    /// Without an id every target
+    SyncNow { id: Option<String> },
+    Backups,
+    /// Without a target it is one of the safety copies on this Mac
+    RestoreBackup { target: Option<String>, name: String },
+    ResolveConflict { id: String, choice: Choice },
     Search { query: String },
     MarkRead { id: Option<String>, read: bool },
     Snooze { id: String, until: DateTime<Utc> },
@@ -45,6 +71,8 @@ pub enum Request {
     DeleteThread { id: String },
     ResolveProposals { message_id: String, proposal_id: Option<String>, approve: bool },
     AddAttachment { id: String, note_id: String, name: String, data: String },
+    /// A file for a stage, which names it in its attachments
+    StoreFile { id: String, data: String },
     ReadAttachment { id: String },
 }
 
@@ -54,7 +82,7 @@ impl Vault {
         let changes = match request {
             Load => self.load().await,
             CreateNote(note) => self.create_note(note).await,
-            SaveNote { id, content } => self.save_note(&id, &content).await,
+            SaveNote { id, content, rev } => self.save_note(&id, &content, rev).await,
             RenameNote { id, title } => self.rename_note(&id, &title).await,
             UpdateNote { id, patch } => self.update_note(&id, patch).await,
             PurgeNote { id } => self.purge_note(&id).await,
@@ -73,6 +101,21 @@ impl Vault {
             DeleteTask { id } => self.delete_task(&id).await,
             SaveEvent(event) => self.save_event(event).await,
             DeleteEvent { id } => self.delete_event(&id).await,
+            SaveRoadmap { roadmap, rev } => self.save_roadmap(roadmap, rev).await,
+            DeleteRoadmap { id } => self.delete_roadmap(&id).await,
+            SaveRoadmapTemplate(template) => self.save_roadmap_template(template).await,
+            DeleteRoadmapTemplate { id } => self.delete_roadmap_template(&id).await,
+            ChangeRecords { save, delete } => self.change_records(save, delete).await,
+            SyncState => return json(&self.sync_state().await?),
+            SetSync(config) => return json(&self.set_sync(config).await?),
+            AddTarget(target) => return json(&self.add_target(target).await?),
+            SetTarget { id, schedule } => return json(&self.set_target(&id, &schedule).await?),
+            UnlockTarget { id, password } => return json(&self.unlock_target(&id, password).await?),
+            RemoveTarget { id } => return json(&self.remove_target(&id).await?),
+            SyncNow { id } => self.sync_now(id.as_deref()).await,
+            Backups => return json(&self.backups().await?),
+            RestoreBackup { target, name } => self.restore_backup(target.as_deref(), &name).await,
+            ResolveConflict { id, choice } => self.resolve_conflict(&id, choice).await,
             Search { query } => return json(&self.search(&query, 100).await?),
             MarkRead { id, read } => self.mark_read(id.as_deref(), read).await,
             Snooze { id, until } => self.snooze(&id, until).await,
@@ -82,6 +125,7 @@ impl Vault {
             DeleteThread { id } => self.delete_thread(&id).await,
             ResolveProposals { message_id, proposal_id, approve } => self.resolve_proposals(&message_id, proposal_id.as_deref(), approve).await,
             AddAttachment { id, note_id, name, data } => self.add_attachment(&id, &note_id, &name, &data).await,
+            StoreFile { id, data } => self.store_file(&id, &data).map(|_| Changes::default()),
             ReadAttachment { id } => return Ok(Value::String(self.read_attachment(&id).await?)),
         }?;
         json(&changes)

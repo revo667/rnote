@@ -17,7 +17,7 @@ use std::{
 use tokio::sync::watch;
 
 /// Rounds of reading an agent gets for one message
-const ROUNDS: usize = 8;
+const ROUNDS: usize = 12;
 const HISTORY: usize = 40_000;
 
 #[derive(Debug, Deserialize)]
@@ -143,7 +143,8 @@ impl Agents {
         let context = tools.context(&prompt.mentions).await?;
         let options = |resume| Options { agent, bin: &bin, cwd: &self.cwd, model, effort: Some(thread.thinking.as_str()).filter(|_| thinks), resume };
 
-        let session = thread.session_id.as_deref().filter(|_| thread.session_agent.as_deref() == Some(agent));
+        let key = tools::session_key(agent);
+        let session = thread.session_id.as_deref().filter(|_| thread.session_agent.as_deref() == Some(&key));
         let fresh = || format!("{}\n{}{context}\n{}", tools::GUIDE, history(thread), prompt.text);
         let mut resumed = session.is_some();
         let mut stop_open = stop.clone();
@@ -185,7 +186,7 @@ impl Agents {
                 }
                 Err(e) => return Err(e),
             };
-            vault.set_session(&thread.id, agent, cli.session.as_deref()).await.map_err(|e| e.to_string())?;
+            vault.set_session(&thread.id, &key, cli.session.as_deref()).await.map_err(|e| e.to_string())?;
             resumed = false;
             if *stop.borrow() {
                 return Ok(());
@@ -197,7 +198,7 @@ impl Agents {
             let mut results = Vec::new();
             for call in &calls {
                 let tool = call["tool"].as_str().unwrap_or_default();
-                let about = ["note", "query", "title"].iter().find_map(|k| call[k].as_str()).unwrap_or_default();
+                let about = ["note", "query", "plan", "roadmap", "title", "folder"].iter().find_map(|k| call[k].as_str()).unwrap_or_default();
                 let result = match call["error"].as_str() {
                     Some(e) => Err(e.to_string()),
                     None => tools.run(call).await,

@@ -1,4 +1,5 @@
 use crate::{
+    planning::{records, roadmap},
     text,
     vault::{Changes, Error, Result, Vault, folders, now, spaces},
 };
@@ -100,7 +101,7 @@ pub(crate) async fn one(c: &mut SqliteConnection, id: &str) -> Result<Note> {
 }
 
 /// `title`, or `title 2`, `title 3`... when another live note has that name.
-async fn free_title(c: &mut SqliteConnection, id: &str, title: &str) -> Result<String> {
+pub(crate) async fn free_title(c: &mut SqliteConnection, id: &str, title: &str) -> Result<String> {
     let base = text::clean_title(title);
     let mut title = base.clone();
     for n in 2.. {
@@ -117,7 +118,7 @@ async fn free_title(c: &mut SqliteConnection, id: &str, title: &str) -> Result<S
     Ok(title)
 }
 
-async fn index(c: &mut SqliteConnection, id: &str) -> Result<()> {
+pub(crate) async fn index(c: &mut SqliteConnection, id: &str) -> Result<()> {
     let note = one(c, id).await?;
     sqlx::query("DELETE FROM note_links WHERE source_id = ?").bind(id).execute(&mut *c).await?;
     crate::search::remove(c, "note", id).await?;
@@ -178,8 +179,10 @@ impl Vault {
         Ok(Changes { notes: vec![note], tasks: Some(tasks), ..Default::default() })
     }
 
-    pub async fn save_note(&self, id: &str, content: &str) -> Result<Changes> {
+    /// `rev`: the sync the interface had seen when the edit began
+    pub async fn save_note(&self, id: &str, content: &str, rev: Option<i64>) -> Result<Changes> {
         let mut tx = self.pool.begin().await?;
+        crate::sync::keep_unseen(&mut tx, "notes", id, rev).await?;
         let tasks = if write(&mut tx, id, content).await? { Some(crate::tasks::all(&mut tx).await?) } else { None };
         let notes = vec![one(&mut tx, id).await?];
         tx.commit().await?;
@@ -293,7 +296,8 @@ impl Vault {
             .bind(last + 1)
             .fetch_all(&mut *tx)
             .await?;
-        for table in ["tasks", "events"] {
+        let plans: Vec<String> = sqlx::query_scalar("SELECT id FROM roadmaps WHERE space_id = ?").bind(id).fetch_all(&mut *tx).await?;
+        for table in ["tasks", "events", "roadmaps", "roadmap_templates", "plans"] {
             sqlx::query(sqlx::AssertSqlSafe(format!("UPDATE {table} SET space_id = ?2 WHERE space_id = ?1"))).bind(id).bind(into).execute(&mut *tx).await?;
         }
         // Suggestions that wait for an answer name the space in their JSON
@@ -303,8 +307,15 @@ impl Vault {
         for id in ids {
             notes.push(one(&mut tx, &id).await?);
         }
+        let mut roadmaps = Vec::new();
+        for id in plans {
+            roadmaps.push(roadmap::one(&mut tx, &id).await?);
+        }
         let changes = Changes {
             notes,
+            roadmaps,
+            roadmap_templates: Some(roadmap::templates(&mut tx).await?),
+            records: records::table(&mut tx, "plans").await?,
             spaces: Some(spaces(&mut tx).await?),
             folders: Some(folders(&mut tx).await?),
             tasks: Some(crate::tasks::all(&mut tx).await?),

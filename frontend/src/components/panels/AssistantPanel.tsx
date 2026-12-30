@@ -359,8 +359,8 @@ export function AssistantPanel({
             <span className="rn-eyebrow">// BOUNDED LOCAL AGENT</span>
             <h4>Plan, synthesize, or extract tasks</h4>
             <p>
-              Reference notes, tasks, or calendar events with <code>@</code>. Every write is
-              previewed as a diff before touching SQLite.
+              The agent can look up your notes and plans itself. Attach tasks or the calendar
+              with <code>@</code>. Every change waits for your approval.
             </p>
           </div>
         )}

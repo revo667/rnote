@@ -4,6 +4,11 @@ use crate::{
     calendar::EventInput,
     notes::NewNote,
     notifications,
+    planning::{
+        drafts::{self, PlanEdit},
+        records::{self, Records},
+        roadmap::{self, Roadmap},
+    },
     tasks::NewTask,
     vault::{Changes, Error, Result, Vault, now},
 };
@@ -74,6 +79,21 @@ pub enum Action {
     CreateNote(NewNote),
     /// `before` is the text the agent worked from
     UpdateNote { id: String, before: String, content: String },
+    /// The stages name the tasks by id
+    CreateRoadmap { roadmap: Box<Roadmap>, tasks: Vec<NewTask> },
+    /// `before` is when the roadmap the agent worked from was last changed
+    UpdateRoadmap { roadmap: Box<Roadmap>, before: String, tasks: Vec<NewTask> },
+    /// A new plan of another kind, or a change to one
+    EditPlan(PlanEdit),
+}
+
+/// The items an approval has to show again
+#[derive(Default)]
+struct Written {
+    notes: Vec<String>,
+    roadmaps: Vec<String>,
+    records: Records,
+    removed: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -119,20 +139,40 @@ async fn one(c: &mut SqliteConnection, id: &str) -> Result<Thread> {
     Ok(thread)
 }
 
-async fn apply(c: &mut SqliteConnection, action: Action) -> Result<Option<String>> {
+async fn apply(c: &mut SqliteConnection, action: Action, written: &mut Written) -> Result<()> {
     match action {
-        Action::CreateTask(task) => crate::tasks::insert(c, &task).await.map(|_| None),
-        Action::CreateEvent(event) => crate::calendar::save(c, &event).await.map(|_| None),
-        Action::CreateNote(note) => Ok(Some(crate::notes::insert(c, &note).await?.id)),
+        Action::CreateTask(task) => crate::tasks::insert(c, &task).await.map(drop)?,
+        Action::CreateEvent(event) => crate::calendar::save(c, &event).await.map(drop)?,
+        Action::CreateNote(note) => written.notes.push(crate::notes::insert(c, &note).await?.id),
         Action::UpdateNote { id, before, content } => {
             let note = crate::notes::one(c, &id).await?;
             if note.content != before {
                 return Err(Error::msg(format!("“{}” has changed since the agent read it. Ask the agent again to work from the current text.", note.title)));
             }
             crate::notes::write(c, &id, &content).await?;
-            Ok(Some(id))
+            written.notes.push(id);
         }
+        Action::CreateRoadmap { roadmap, tasks } => {
+            for task in &tasks {
+                crate::tasks::insert(c, task).await?;
+            }
+            roadmap::save(c, &roadmap).await?;
+            written.roadmaps.push(roadmap.id);
+        }
+        Action::UpdateRoadmap { roadmap, before, tasks } => {
+            let now: Option<String> = sqlx::query_scalar("SELECT updated_at FROM roadmaps WHERE id = ?").bind(&roadmap.id).fetch_optional(&mut *c).await?;
+            if now.is_none_or(|now| now != before) {
+                return Err(Error::msg(format!("“{}” has changed since the agent read it. Ask the agent again to work from the current roadmap.", roadmap.title)));
+            }
+            for task in &tasks {
+                crate::tasks::insert(c, task).await?;
+            }
+            roadmap::save(c, &roadmap).await?;
+            written.roadmaps.push(roadmap.id);
+        }
+        Action::EditPlan(edit) => drafts::apply(c, &edit, &mut written.records, &mut written.removed).await?,
     }
+    Ok(())
 }
 
 impl Vault {
@@ -228,11 +268,13 @@ impl Vault {
             .bind(proposal_id)
             .fetch_all(&mut *tx)
             .await?;
-        let mut written = Vec::new();
+        let mut written = Written::default();
+        let edits = approve && pending.iter().any(|p| matches!(p.payload, Action::EditPlan(_) | Action::UpdateRoadmap { .. }));
+        let files = if edits { records::files(&mut tx).await? } else { Default::default() };
         for p in pending {
             sqlx::query("UPDATE ai_proposals SET status = ? WHERE id = ?").bind(if approve { "approved" } else { "dismissed" }).bind(&p.id).execute(&mut *tx).await?;
             if approve {
-                written.extend(apply(&mut tx, p.payload).await?);
+                apply(&mut tx, p.payload, &mut written).await?;
             }
         }
         let open: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM ai_proposals WHERE message_id = ? AND status = 'pending'").bind(message_id).fetch_one(&mut *tx).await?;
@@ -242,15 +284,22 @@ impl Vault {
         let thread_id: String = sqlx::query_scalar("SELECT thread_id FROM ai_messages WHERE id = ?").bind(message_id).fetch_one(&mut *tx).await?;
         let mut changes = Changes { threads: vec![one(&mut tx, &thread_id).await?], notifications: Some(notifications::all(&mut tx).await?), ..Default::default() };
         if approve {
-            written.sort();
-            written.dedup();
-            for id in written {
+            written.notes.sort();
+            written.notes.dedup();
+            changes.records = written.records;
+            changes.removed = written.removed;
+            for id in written.roadmaps {
+                changes.roadmaps.push(roadmap::one(&mut tx, &id).await?);
+            }
+            for id in written.notes {
                 changes.notes.push(crate::notes::one(&mut tx, &id).await?);
             }
             changes.tasks = Some(crate::tasks::all(&mut tx).await?);
             changes.events = Some(crate::calendar::all(&mut tx).await?);
         }
+        let kept = if edits { records::files(&mut tx).await? } else { Default::default() };
         tx.commit().await?;
+        self.remove_files(files.difference(&kept));
         Ok(changes)
     }
 }

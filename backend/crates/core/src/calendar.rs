@@ -267,8 +267,16 @@ pub(crate) async fn save(c: &mut SqliteConnection, e: &EventInput) -> Result<()>
     .bind(now())
     .execute(&mut *c)
     .await?;
-    let body = [e.location.as_deref(), e.notes.as_deref()].into_iter().flatten().collect::<Vec<_>>().join(" ");
-    crate::search::put(c, "event", &e.id, title, &body).await
+    index(c, &e.id).await
+}
+
+/// Brings the search in line with the event, also when it is gone.
+pub(crate) async fn index(c: &mut SqliteConnection, id: &str) -> Result<()> {
+    let found: Option<(String, String)> = sqlx::query_as("SELECT title, TRIM(COALESCE(location, '') || ' ' || COALESCE(notes, '')) FROM events WHERE id = ?").bind(id).fetch_optional(&mut *c).await?;
+    match found {
+        Some((title, body)) => crate::search::put(c, "event", id, &title, &body).await,
+        None => crate::search::remove(c, "event", id).await,
+    }
 }
 
 impl Vault {

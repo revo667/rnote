@@ -3,10 +3,11 @@ import type { ThreadInput } from '../api/contracts'
 import type { ComposerPrefill } from '../components/panels/AssistantPanel'
 import type { AgentId, CalendarEventItem, ChatThread, ContextMention, NoteDocument, TaskItem } from '../design/types'
 import { AGENT_NAMES, storeMention, toAgents, toThread } from '../domain/views'
+import type { PlanItem } from '../features/planning/summary'
 import * as vault from '../stores/vault'
 
 const EVERYTHING: ContextMention[] = [
-  { id: 'all-note', kind: 'note', label: 'All notes', meta: 'The agent can search and read them' },
+  { id: 'all-note', kind: 'note', label: 'All notes', meta: 'Starts the agent with the list of titles' },
   { id: 'all-task', kind: 'task', label: 'All open tasks', meta: 'The agent can list them' },
   { id: 'all-event', kind: 'event', label: 'Whole calendar', meta: 'The agent can look up dates' },
 ]
@@ -32,11 +33,12 @@ interface Context {
   notes: NoteDocument[]
   tasks: TaskItem[]
   events: CalendarEventItem[]
+  plans: PlanItem[]
   activeNoteId: string | null
 }
 
 /** The chat on screen. A new chat is stored with its first message. */
-export function useAssistant({ spaceId, timezone, today, threadId, onThreadChange, notes, tasks, events, activeNoteId }: Context) {
+export function useAssistant({ spaceId, timezone, today, threadId, onThreadChange, notes, tasks, events, plans, activeNoteId }: Context) {
   const { threads: stored, agents: found, running, spaces } = vault.useVault()
   const [draft, setDraft] = useState(() => newChat(null))
   const [prefill, setPrefill] = useState<ComposerPrefill | null>(null)
@@ -79,8 +81,9 @@ export function useAssistant({ spaceId, timezone, today, threadId, onThreadChang
       ...live.map((n) => noteMention(n, space(n.spaceId))),
       ...tasks.filter((t) => !t.completed).map((t): ContextMention => ({ id: t.id, kind: 'task', label: t.title, meta: t.dueLabel ?? 'No date' })),
       ...coming.map((e): ContextMention => ({ id: e.eventId, kind: 'event', label: e.title, meta: `${e.date} · ${e.startTime}` })),
+      ...plans.map((p): ContextMention => ({ id: p.id, kind: 'plan', label: p.title, meta: p.kind })),
     ]
-  }, [notes, tasks, events, spaces, activeNoteId, today])
+  }, [notes, tasks, events, plans, spaces, activeNoteId, today])
 
   return {
     pending,

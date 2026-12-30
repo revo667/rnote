@@ -24,3 +24,6 @@ tokio = { version = "1", features = ["sync", "time"] }
 [profile.release]
 lto = "thin"
 strip = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+security-framework = "3.7.0"

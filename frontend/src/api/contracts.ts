@@ -10,6 +10,8 @@ import type {
   WorkspacePattern,
   Look,
 } from '../design/types'
+import type { RoadmapDocument, RoadmapTemplate } from '../features/planning/roadmap/types'
+import type { RecordChange, RecordKey, Records } from '../features/planning/records'
 
 /* Records as the vault stores them. Everything shown on screen is worked out from these in src/domain. */
 
@@ -92,6 +94,12 @@ export interface EventRecord extends EventInput {
   occurrences: { start: string; end: string }[]
 }
 
+export interface RoadmapTemplateRecord {
+  id: string
+  spaceId: string
+  template: RoadmapTemplate
+}
+
 export interface NotificationRecord {
   id: string
   kind: NotificationKind
@@ -146,11 +154,108 @@ export interface SearchHitRecord {
 
 export type ImportSource = 'obsidian' | 'appleNotes' | 'notion' | 'evernote' | 'bear' | 'keep' | 'files' | 'folder'
 
-/** What a write changed. `notes` and `threads` hold only the changed ones, every other list is complete. */
+/* ---- Sync and backup ---- */
+
+export type SyncMode = 'backup' | 'sync' | 'manual'
+export type ProviderId = 'icloud' | 'google' | 'proton' | 'folder'
+
+export interface SyncContents {
+  notes: boolean
+  tasks: boolean
+  calendar: boolean
+  planning: boolean
+  attachments: boolean
+  preferences: boolean
+  ai: boolean
+}
+
+export interface SyncConfig {
+  auto: boolean
+  contents: SyncContents
+  /** Null means every space, also new ones */
+  spaces: string[] | null
+  deviceName: string
+}
+
+export interface SyncSchedule {
+  mode: SyncMode
+  /** Minutes. 0 is soon after every change, -1 only when asked. */
+  frequency: number
+}
+
+export interface NewTarget extends SyncSchedule {
+  provider: ProviderId
+  path: string
+  password: string | null
+}
+
+export interface SyncTarget extends SyncSchedule {
+  id: string
+  provider: ProviderId
+  path: string
+  encrypted: boolean
+  /** The password has to be typed before anything can run */
+  locked: boolean
+  running: boolean
+  /** Milliseconds since 1970, 0 for never */
+  lastSuccess: number
+  pending: number
+  /** Files the provider has not delivered completely */
+  unread: number
+  error: string | null
+}
+
+export interface SyncConflict {
+  id: string
+  kind: string
+  title: string
+  device: string
+  createdAt: string
+  /** The version in this vault as text, null when it was deleted here */
+  mine: string | null
+  theirs: string | null
+  canKeepBoth: boolean
+}
+
+export interface SyncState {
+  config: SyncConfig
+  targets: SyncTarget[]
+  conflicts: SyncConflict[]
+  /** `path` is null when the provider's folder was not found on this Mac */
+  providers: { id: ProviderId; name: string; path: string | null }[]
+}
+
+export interface BackupRecord {
+  /** Null for a safety copy on this Mac */
+  target: string | null
+  provider: ProviderId | 'local'
+  name: string
+  createdAt: string
+  size: number
+  device: string
+}
+
+/** Requests about sync that answer with its new state */
+export interface SyncWrites {
+  setSync: SyncConfig
+  addTarget: NewTarget
+  setTarget: { id: string; schedule: SyncSchedule }
+  unlockTarget: { id: string; password: string }
+  removeTarget: { id: string }
+}
+
+/** What a write changed. `notes`, `threads`, `roadmaps` and `records` hold only the changed ones, every other list is complete. */
 export interface Changes {
   notes?: NoteRecord[]
   threads?: ThreadRecord[]
+  roadmaps?: RoadmapDocument[]
+  roadmapTemplates?: RoadmapTemplateRecord[]
+  records?: Partial<Records>
   removed?: string[]
+  /** Everything is in here, so what is missing is gone */
+  complete?: boolean
+  /** The last sync that replaced something */
+  syncRev?: number
   spaces?: SpaceRecord[]
   folders?: FolderRecord[]
   tasks?: TaskRecord[]
@@ -190,7 +295,8 @@ export type TaskPatch = Partial<Omit<NewTask, 'id' | 'spaceId'>> & { completed?:
 /** Requests that change the vault and answer with Changes. `backend/crates/core/src/request.rs` has the same list. */
 export interface Writes {
   createNote: NewNote
-  saveNote: { id: string; content: string }
+  /** `rev` is the `syncRev` on screen when the edit began */
+  saveNote: { id: string; content: string; rev: number | null }
   renameNote: { id: string; title: string }
   updateNote: { id: string; patch: NotePatch }
   purgeNote: { id: string }
@@ -209,6 +315,16 @@ export interface Writes {
   deleteTask: { id: string }
   saveEvent: EventInput
   deleteEvent: { id: string }
+  saveRoadmap: { roadmap: RoadmapDocument; rev: number | null }
+  deleteRoadmap: { id: string }
+  saveRoadmapTemplate: RoadmapTemplateRecord
+  deleteRoadmapTemplate: { id: string }
+  changeRecords: { save: (RecordChange & { rev: number | null })[]; delete: RecordKey[] }
+  syncNow: { id: string | null }
+  restoreBackup: { target: string | null; name: string }
+  resolveConflict: { id: string; choice: 'mine' | 'theirs' | 'both' }
+  /** A file for a stage, which names it in its attachments */
+  storeFile: { id: string; data: string }
   markRead: { id: string | null; read: boolean }
   snooze: { id: string; until: string }
   savePreferences: { value: unknown }
@@ -230,6 +346,8 @@ export type ClientEvent =
   | { type: 'changes'; changes: Changes }
   | { type: 'text'; threadId: string; text: string }
   | { type: 'trace'; threadId: string; step: string }
+  /** Something ran, so the state of sync is another */
+  | { type: 'sync' }
   | { type: 'quit' }
 
 /** The only way the interface reaches data, files and agents. Dialogs that were cancelled answer null. */
@@ -246,6 +364,10 @@ export interface Client {
   exportVault(): Promise<string | null>
   importIcs(spaceId: string): Promise<Changes | null>
   exportIcs(): Promise<string | null>
+  syncState(): Promise<SyncState>
+  changeSync<M extends keyof SyncWrites>(method: M, params: SyncWrites[M]): Promise<SyncState>
+  backups(): Promise<BackupRecord[]>
+  chooseFolder(start: string | null): Promise<string | null>
   /** The file as a base64 string */
   readAttachment(id: string): Promise<string>
   openAttachment(id: string): Promise<void>

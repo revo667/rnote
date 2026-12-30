@@ -11,6 +11,7 @@ import type {
   NotePatch,
   NoteRecord,
   NotificationRecord,
+  RoadmapTemplateRecord,
   SearchHitRecord,
   SpaceRecord,
   TaskPatch,
@@ -21,7 +22,9 @@ import type {
 } from '../api/contracts'
 import type { TreeItem, TreePlace } from '../domain/tree'
 import type { AgentId, ContextMention, Look, UserPreferences } from '../design/types'
+import type { RoadmapDocument, RoadmapTemplate } from '../features/planning/roadmap/types'
 import { defaultPreferences } from '../domain/preferences'
+import { TABLES, dropRows, mergeRows, noRecords, withChildren, type PlanTables, type RecordChange, type RecordKey, type Records, type Table } from '../features/planning/records'
 
 export interface VaultState {
   status: 'loading' | 'ready' | 'error'
@@ -33,6 +36,12 @@ export interface VaultState {
   events: EventRecord[]
   notifications: NotificationRecord[]
   threads: ThreadRecord[]
+  roadmaps: RoadmapDocument[]
+  roadmapTemplates: RoadmapTemplateRecord[]
+  /** Rows of the other plans */
+  records: Records
+  /** The last sync whose changes are on screen */
+  syncRev: number
   settings: Record<string, unknown>
   preferences: UserPreferences
   /** Null until the CLIs have been looked for */
@@ -53,6 +62,10 @@ export const useVault = create<VaultState>(() => ({
   events: [],
   notifications: [],
   threads: [],
+  roadmaps: [],
+  roadmapTemplates: [],
+  records: noRecords(),
+  syncRev: 0,
   settings: {},
   preferences: defaultPreferences(),
   agents: null,
@@ -66,19 +79,38 @@ const reason = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
 export const notify = (notice: string) => set({ notice })
 
-/* ---- Notes whose text on screen is newer than the vault ---- */
+/* ---- Notes, roadmaps and records that are newer on screen than in the vault ---- */
 
 const SAVE_DELAY = 400
 const RETRY_DELAY = 3000
 const unsaved = new Map<string, ReturnType<typeof setTimeout>>()
+const unsavedPlans = new Map<string, ReturnType<typeof setTimeout>>()
+const unsavedRows = new Map<string, RecordKey>()
+let rowTimer: ReturnType<typeof setTimeout> | undefined
+const allSaved = () => !unsaved.size && !unsavedPlans.size && !unsavedRows.size
+
+/** The sync on screen when an edit began. The vault keeps a newer version from another device beside ours. */
+const began = new Map<string, number>()
+const begin = (id: string) => void (began.has(id) || began.set(id, get().syncRev))
+function takeRev(id: string) {
+  const rev = began.get(id) ?? null
+  began.delete(id)
+  return rev
+}
 
 function apply(changes: Changes) {
-  const { notes, threads, removed, imported: _, skipped: _skipped, leftOut: _leftOut, settings, ...lists } = changes
-  set((old) => {
+  const { notes, threads, roadmaps, records, removed, complete, imported: _, skipped: _skipped, leftOut: _leftOut, settings, ...lists } = changes
+  set((shown) => {
+    // What a complete answer does not have is gone
+    const old = complete ? { ...shown, notes: keep(shown.notes, unsaved, notes), roadmaps: keep(shown.roadmaps, unsavedPlans, roadmaps), threads: [], records: unsavedOnly(shown.records) } : shown
     const next: Partial<VaultState> = { ...lists }
-    if (settings) next.settings = { ...old.settings, ...settings }
+    if (settings) {
+      next.settings = { ...old.settings, ...settings }
+      const preferences = settings.preferences as Partial<UserPreferences> | undefined
+      if (preferences) next.preferences = { ...old.preferences, ...preferences, vaultPath: old.preferences.vaultPath }
+    }
     const gone = new Set(removed)
-    if (notes?.length || removed?.length) {
+    if (complete || notes?.length || removed?.length) {
       const fresh = new Map(notes?.map((n) => [n.id, n]))
       const merge = (n: NoteRecord) => {
         const found = fresh.get(n.id)
@@ -89,13 +121,36 @@ function apply(changes: Changes) {
       const kept = old.notes.filter((n) => !gone.has(n.id)).map(merge)
       next.notes = [...fresh.values(), ...kept].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
     }
-    if (threads?.length || removed?.length) {
+    if (complete || threads?.length || removed?.length) {
       const ids = new Set(threads?.map((t) => t.id))
       next.threads = [...(threads ?? []), ...old.threads.filter((t) => !ids.has(t.id) && !gone.has(t.id))].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+    }
+    if (complete || roadmaps?.length || removed?.length) {
+      const fresh = (roadmaps ?? []).filter((r) => !unsavedPlans.has(r.id))
+      const ids = new Set(fresh.map((r) => r.id))
+      next.roadmaps = [...fresh, ...old.roadmaps.filter((r) => !ids.has(r.id) && !gone.has(r.id))].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+    }
+    if (complete || records || removed?.length) {
+      const rows: Records = { ...old.records }
+      const merge = <T extends Table>(table: T) => {
+        const fresh = (records?.[table] ?? []).filter((r) => !unsavedRows.has(`${table}/${r.id}`)) as PlanTables[T][]
+        const kept = gone.size ? (old.records[table] as PlanTables[T][]).filter((r) => !gone.has(r.id) || unsavedRows.has(`${table}/${r.id}`)) : old.records[table]
+        if (fresh.length || kept.length !== old.records[table].length) Object.assign(rows, { [table]: mergeRows<PlanTables[T]>(kept, fresh) })
+      }
+      TABLES.forEach(merge)
+      next.records = rows
     }
     return next
   })
 }
+
+const keep = <T extends { id: string }>(items: T[], open: Map<string, unknown>, fresh: T[] = []) => {
+  const known = new Set(fresh.map((x) => x.id))
+  return items.filter((x) => open.has(x.id) && known.has(x.id))
+}
+
+const unsavedOnly = (records: Records) =>
+  Object.fromEntries(TABLES.map((table) => [table, records[table].filter((r) => unsavedRows.has(`${table}/${r.id}`))])) as unknown as Records
 
 /* ---- One request at a time, in the order they were made ---- */
 
@@ -110,7 +165,7 @@ function enqueue<T>(job: () => Promise<T>): Promise<T> {
   const settle = (ok: boolean) => {
     waiting--
     if (!ok) set({ saving: 'failed' })
-    else if (!waiting && !unsaved.size) set({ saving: 'saved' })
+    else if (!waiting && allSaved()) set({ saving: 'saved' })
   }
   void run.then(() => settle(true), () => settle(false))
   return run
@@ -129,7 +184,7 @@ async function change<M extends keyof Writes>(method: M, params: Writes[M]): Pro
     return await write(method, params)
   } catch (e) {
     notify(reason(e))
-    if (!unsaved.size) set({ saving: 'saved' })
+    if (allSaved()) set({ saving: 'saved' })
     return null
   }
 }
@@ -145,17 +200,66 @@ async function saveNote(id: string) {
   unsaved.delete(id)
   const note = get().notes.find((n) => n.id === id)
   if (!note) return
+  const rev = takeRev(id)
   try {
-    await write('saveNote', { id, content: note.content })
+    await write('saveNote', { id, content: note.content, rev })
   } catch (e) {
+    if (rev !== null) began.set(id, rev)
     notify(`Not saved: ${reason(e)}`)
     if (!unsaved.has(id)) unsaved.set(id, setTimeout(() => void saveNote(id), RETRY_DELAY))
   }
 }
 
+async function savePlan(id: string) {
+  clearTimeout(unsavedPlans.get(id))
+  unsavedPlans.delete(id)
+  const plan = get().roadmaps.find((r) => r.id === id)
+  if (!plan) return
+  const rev = takeRev(id)
+  try {
+    await write('saveRoadmap', { roadmap: plan, rev })
+  } catch (e) {
+    if (rev !== null) began.set(id, rev)
+    notify(`Not saved: ${reason(e)}`)
+    if (!unsavedPlans.has(id)) unsavedPlans.set(id, setTimeout(() => void savePlan(id), RETRY_DELAY))
+  }
+}
+
+async function saveRows() {
+  clearTimeout(rowTimer)
+  const keys = [...unsavedRows.values()]
+  if (!keys.length) return
+  unsavedRows.clear()
+  const { records } = get()
+  const save = keys
+    .sort((a, b) => TABLES.indexOf(a.table) - TABLES.indexOf(b.table))
+    .flatMap(({ table, id }) => {
+      const record = records[table].find((r) => r.id === id)
+      return record ? [{ table, record, rev: takeRev(id) } as RecordChange & { rev: number | null }] : []
+    })
+  if (!save.length) return
+  try {
+    await write('changeRecords', { save, delete: [] })
+  } catch (e) {
+    notify(`Not saved: ${reason(e)}`)
+    for (const { table, record, rev } of save) {
+      const key = `${table}/${record.id}`
+      // One that was deleted meanwhile is not tried again
+      if (!get().records[table].some((r) => r.id === record.id)) continue
+      if (!unsavedRows.has(key)) unsavedRows.set(key, { table, id: record.id })
+      if (rev !== null) began.set(record.id, rev)
+    }
+    clearTimeout(rowTimer)
+    rowTimer = setTimeout(() => void saveRows(), RETRY_DELAY)
+  }
+}
+
 /** Saves everything typed so far. */
 export async function flush() {
-  await Promise.all([...unsaved.keys()].map(saveNote))
+  await Promise.all([
+    saveRows(),
+    ...[...unsaved.keys()].map(saveNote), ...[...unsavedPlans.keys()].map(savePlan),
+  ])
   flushSettings()
   await queue
 }
@@ -195,6 +299,7 @@ export function createNote(note: { spaceId: string; folderId?: string | null; ti
 
 export function editNote(id: string, content: string) {
   if (get().notes.find((n) => n.id === id)?.content === content) return
+  begin(id)
   localNote(id, { content })
   clearTimeout(unsaved.get(id))
   unsaved.set(id, setTimeout(() => void saveNote(id), SAVE_DELAY))
@@ -237,31 +342,39 @@ const readBase64 = (file: File) =>
 
 const MAX_FILE = 25 * 1024 * 1024
 
-/** Stores a file with the note. Returns its id, or null when that failed. */
-export async function attach(noteId: string, file: File): Promise<string | null> {
+/** Returns the id of the new file, or null when that failed. */
+async function sendFile(file: File, send: (id: string, data: string) => Promise<Changes | null>): Promise<string | null> {
   if (file.size > MAX_FILE) {
     notify('Attachments can be up to 25 MB.')
     return null
   }
   const id = crypto.randomUUID()
   try {
-    const data = await readBase64(file)
-    return (await change('addAttachment', { id, noteId, name: file.name || 'image.png', data })) && id
+    return (await send(id, await readBase64(file))) && id
   } catch (e) {
     notify(reason(e))
     return null
   }
 }
 
+/** Stores a file with the note. */
+export const attach = (noteId: string, file: File) => sendFile(file, (id, data) => change('addAttachment', { id, noteId, name: file.name || 'image.png', data }))
+
+/** Stores a file that a stage of a roadmap will name. */
+export const storeFile = (file: File) => sendFile(file, (id, data) => change('storeFile', { id, data }))
+
 const TYPES: Record<string, string> = { svg: 'image/svg+xml', jpg: 'image/jpeg' }
+const STARTS = [['/9j/', 'image/jpeg'], ['UklGR', 'image/webp'], ['R0lGOD', 'image/gif'], ['PHN2Zy', 'image/svg+xml']]
 const urls = new Map<string, Promise<string>>()
 
 export function attachmentUrl(id: string): Promise<string> {
   let url = urls.get(id)
   if (!url) {
-    const name = get().notes.flatMap((n) => n.attachments).find((a) => a.id === id)?.name ?? ''
-    const ext = name.split('.').at(-1)!.toLowerCase()
-    url = client.readAttachment(id).then((data) => `data:${TYPES[ext] ?? 'image/' + ext};base64,${data}`)
+    const name = get().notes.flatMap((n) => n.attachments).find((a) => a.id === id)?.name
+    const ext = name?.split('.').at(-1)!.toLowerCase()
+    // The cover of a book has no name, but its first bytes tell what it is
+    const typeOf = (data: string) => (ext ? (TYPES[ext] ?? 'image/' + ext) : (STARTS.find(([start]) => data.startsWith(start))?.[1] ?? 'image/png'))
+    url = client.readAttachment(id).then((data) => `data:${typeOf(data)};base64,${data}`)
     url.catch(() => urls.delete(id))
     urls.set(id, url)
   }
@@ -279,7 +392,11 @@ export function saveSpace(id: string | null, name: string, look: Look, pattern: 
   void change('styleSpace', { id: key, look })
 }
 
-export const deleteSpace = (id: string, into: string) => change('deleteSpace', { id, into })
+export async function deleteSpace(id: string, into: string) {
+  // A roadmap is saved with its space, which is about to go
+  await flush()
+  await change('deleteSpace', { id, into })
+}
 
 export function saveFolder(id: string | null, { spaceId, folderId }: TreePlace, name: string, look: Look) {
   const known = get().folders.find((f) => f.id === id)
@@ -310,7 +427,10 @@ export function arrange(items: TreeItem[], to: TreePlace, order: TreeItem[]) {
 }
 export const deleteFolder = (id: string) => change('deleteFolder', { id })
 
-export const createTask = (task: Omit<NewTask, 'id'>) => change('createTask', { id: crypto.randomUUID(), ...task })
+export async function createTask(task: Omit<NewTask, 'id'>): Promise<string | null> {
+  const id = crypto.randomUUID()
+  return (await change('createTask', { ...task, id })) && id
+}
 
 export async function updateTask(id: string, patch: TaskPatch) {
   const task = get().tasks.find((t) => t.id === id)
@@ -326,6 +446,70 @@ export const deleteTask = (id: string) => change('deleteTask', { id })
 
 export const saveEvent = (event: Omit<EventInput, 'id'> & { id?: string }) => change('saveEvent', { ...event, id: event.id ?? crypto.randomUUID() })
 export const deleteEvent = (id: string) => change('deleteEvent', { id })
+
+/* ---- Roadmaps ---- */
+
+/** Shows the roadmap at once and saves it a moment later. */
+export function editRoadmap(plan: RoadmapDocument) {
+  begin(plan.id)
+  set((s) => ({ roadmaps: [plan, ...s.roadmaps.filter((r) => r.id !== plan.id)] }))
+  clearTimeout(unsavedPlans.get(plan.id))
+  unsavedPlans.set(plan.id, setTimeout(() => void savePlan(plan.id), SAVE_DELAY))
+  if (get().saving === 'saved') set({ saving: 'saving' })
+}
+
+export function deleteRoadmap(id: string) {
+  clearTimeout(unsavedPlans.get(id))
+  unsavedPlans.delete(id)
+  return change('deleteRoadmap', { id })
+}
+
+export const saveRoadmapTemplate = (spaceId: string, template: RoadmapTemplate) => change('saveRoadmapTemplate', { id: template.id, spaceId, template })
+export const deleteRoadmapTemplate = (id: string) => change('deleteRoadmapTemplate', { id })
+
+/* ---- Records of the other plans ---- */
+
+/** Shows the rows at once and saves them a moment later. */
+export function putRecords<T extends Table>(table: T, rows: PlanTables[T][]) {
+  if (!rows.length) return
+  for (const { id } of rows) {
+    begin(id)
+    unsavedRows.set(`${table}/${id}`, { table, id })
+  }
+  set((s) => ({ records: { ...s.records, [table]: mergeRows<PlanTables[T]>(s.records[table], rows) } }))
+  clearTimeout(rowTimer)
+  rowTimer = setTimeout(() => void saveRows(), SAVE_DELAY)
+  if (get().saving === 'saved') set({ saving: 'saving' })
+}
+
+export const putRecord = <T extends Table>(table: T, row: PlanTables[T]) => putRecords(table, [row])
+
+/** Changes a row as it is now. */
+export function patchRecord<T extends Table>(table: T, id: string, fields: Partial<PlanTables[T]>) {
+  const row = (get().records[table] as PlanTables[T][]).find((r) => r.id === id)
+  if (row) putRecord(table, { ...row, ...fields })
+}
+
+/** Deletes rows with everything that belongs to them. */
+export async function deleteRecords(keys: RecordKey[]) {
+  const all = withChildren(get().records, keys)
+  for (const { table, id } of all) {
+    unsavedRows.delete(`${table}/${id}`)
+    began.delete(id)
+  }
+  set((s) => ({ records: dropRows(s.records, all) }))
+  // Rows that are not stored yet must not come after the deletion
+  await saveRows()
+  await confirm('changeRecords', { save: [], delete: keys })
+}
+
+/* ---- Sync ---- */
+
+/** Everything on screen has to be in the vault before it is compared or replaced. */
+export async function runSync<M extends 'syncNow' | 'restoreBackup' | 'resolveConflict'>(method: M, params: Writes[M]) {
+  await flush()
+  return change(method, params)
+}
 
 export const search = (query: string): Promise<SearchHitRecord[]> => client.search(query)
 
@@ -447,6 +631,7 @@ export async function resolveProposals(messageId: string, proposalId: string | n
 
 client.subscribe((event) => {
   if (event.type === 'changes') return apply(event.changes)
+  if (event.type === 'sync') return
   if (event.type === 'quit') return void flush().finally(client.quit)
   set((s) => {
     const now = s.running[event.threadId]

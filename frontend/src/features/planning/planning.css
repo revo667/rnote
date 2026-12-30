@@ -1,0 +1,126 @@
+.rn-planning {
+  max-width: 1120px;
+  gap: 18px;
+}
+.rn-plan-row,
+.rn-plan-tabs {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  justify-content: space-between;
+}
+.rn-plan-tabs {
+  justify-content: start;
+  gap: 22px;
+  border-bottom: 1px solid var(--border);
+}
+.rn-plan-tabs button,
+.rn-plan-card {
+  padding: 0;
+  background: none;
+  color: inherit;
+  border: none;
+  text-align: left;
+}
+.rn-plan-tabs button {
+  padding: 10px 0;
+  color: var(--muted);
+  border-bottom: 2px solid transparent;
+}
+.rn-plan-tabs button[aria-pressed='true'] {
+  border-color: var(--electric);
+  color: var(--text);
+}
+.rn-plan-preview,
+.rn-plan-none {
+  color: var(--muted);
+  font-size: 12px;
+}
+.rn-plan-gallery {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 26px 20px;
+}
+.rn-plan-card {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  min-width: 0;
+}
+.rn-plan-card .rn-plan-row {
+  width: 100%;
+  margin-top: 5px;
+  flex-wrap: wrap;
+  gap: 4px 9px;
+  justify-content: flex-start;
+}
+.rn-plan-card strong {
+  font: 400 22px/1.3 var(--font-display);
+}
+.rn-plan-card span:last-child {
+  font-size: 13px;
+  color: var(--muted);
+}
+.rn-plan-card .rn-plan-row span:last-child {
+  margin-left: auto;
+  font-size: 11px;
+}
+.rn-plan-card[data-template='roadmap'] {
+  grid-column: 1/-1;
+}
+.rn-plan-card[data-template='roadmap'] strong {
+  font-size: 30px;
+}
+.rn-plan-card .rn-plan-row span:last-child {
+  color: var(--electric);
+}
+.rn-plan-card[data-template='roadmap'] .rn-plan-row span:last-child {
+  font-size: 14px;
+}
+.rn-plan-card:hover .rn-plan-print {
+  outline: 2px solid var(--electric);
+  outline-offset: 3px;
+}
+.rn-plan-item {
+  position: relative;
+  min-width: 0;
+}
+.rn-plan-item .rn-plan-card {
+  width: 100%;
+}
+.rn-plan-item strong {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.rn-plan-item__actions {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  display: flex;
+  gap: 4px;
+}
+.rn-plan-item__actions button {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: #06061ab3;
+  color: #d3d8ff;
+}
+.rn-plan-item__actions button:hover {
+  background: #06061a;
+  color: #fff;
+}
+@container workspace (max-width:840px) {
+  .rn-plan-gallery {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@container workspace (max-width:490px) {
+  .rn-plan-gallery {
+    grid-template-columns: 1fr;
+  }
+}

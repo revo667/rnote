@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent } from 'react'
+import { useMemo, useState, type FormEvent, type ReactNode } from 'react'
 import { longDate, weekNumber } from '../../domain/dates'
 import type {
   CalendarEventItem,
@@ -21,6 +21,8 @@ export interface TodayViewProps {
   tasks?: TaskItem[]
   events?: CalendarEventItem[]
   spaces?: Space[]
+  /** The plans picked for this screen */
+  plans?: ReactNode
   onOpenNote?: (noteId: string) => void
   onToggleTask?: (taskId: string) => void
   onDailyChange?: (content: string) => void
@@ -47,6 +49,7 @@ export function TodayView({
   tasks = [],
   events = [],
   spaces = [],
+  plans,
   onOpenNote,
   onToggleTask,
   onDailyChange,
@@ -513,6 +516,8 @@ export function TodayView({
               )}
             </div>
           </section>
+
+          {plans}
 
           <section className="rn-section" aria-labelledby="rn-today-recent-heading">
             <div className="rn-section__head">

@@ -1,6 +1,6 @@
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
-import type { Changes, Client, ClientEvent, SearchHitRecord } from '../contracts'
+import type { BackupRecord, Changes, Client, ClientEvent, SearchHitRecord, SyncState } from '../contracts'
 
 const request = <T>(method: string, params?: unknown) => invoke<T>('request', { request: { method, params } })
 
@@ -13,6 +13,7 @@ export const tauriClient: Client = {
     const stops = [
       listen<Changes>('changes', (e) => listener({ type: 'changes', changes: e.payload })),
       listen<ClientEvent>('agent', (e) => listener(e.payload)),
+      listen('sync', () => listener({ type: 'sync' })),
       listen('quit', () => listener({ type: 'quit' })),
     ]
     return () => stops.forEach((stop) => void stop.then((off) => off()))
@@ -23,6 +24,10 @@ export const tauriClient: Client = {
   exportVault: () => invoke('export_vault'),
   importIcs: (spaceId) => invoke('import_ics', { spaceId }),
   exportIcs: () => invoke('export_ics'),
+  syncState: () => request<SyncState>('syncState'),
+  changeSync: (method, params) => request<SyncState>(method, params),
+  backups: () => request<BackupRecord[]>('backups'),
+  chooseFolder: (start) => invoke('choose_folder', { start }),
   readAttachment: (id) => request<string>('readAttachment', { id }),
   openAttachment: (id) => invoke('open_attachment', { id }),
   openUrl: (url) => invoke('open_url', { url }),

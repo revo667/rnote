@@ -308,7 +308,7 @@ export function AIWorkspace({
 
             <span className="rn-ai-stage-bar__spacer" />
             <span className="rn-mono-note">
-              Scope: Explicit @context · Write requires approval
+              Scope: Notes and plans · Tasks and calendar with @ · Changes need approval
             </span>
             {activeThread && activeThread.messages.length > 0 && (
               <Menu
@@ -530,7 +530,7 @@ export function AIWorkspace({
               {artwork ?? <Artwork variant="assistant" />}
               <p>
                 No pending database mutations. When an agent suggests creating tasks,
-                blocking calendar slots, or editing notes, every diff appears here for
+                blocking calendar slots, or editing notes and plans, every diff appears here for
                 explicit approval.
               </p>
             </div>

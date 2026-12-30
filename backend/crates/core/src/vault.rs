@@ -1,11 +1,14 @@
-use crate::{calendar::Event, chats::Thread, notes::Note, notifications::Notification, tasks::Task};
+use crate::{calendar::Event, chats::Thread, notes::Note, notifications::Notification, planning::{records::Records, roadmap::{Roadmap, SavedTemplate}}, sync::Live, tasks::Task};
 use chrono::{SecondsFormat, Utc};
 use serde::Serialize;
 use sqlx::{
     SqliteConnection, SqlitePool,
     sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions},
 };
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 #[derive(Debug)]
 pub enum Error {
@@ -75,7 +78,7 @@ pub struct Folder {
     pub card: bool,
 }
 
-/// What a write changed. `notes` and `threads` hold only the changed ones, every other list is complete.
+/// What a write changed. `notes`, `threads`, `roadmaps` and `records` hold only the changed ones, every other list is complete.
 #[derive(Debug, Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Changes {
@@ -93,7 +96,20 @@ pub struct Changes {
     pub notifications: Option<Vec<Notification>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub threads: Vec<Thread>,
-    /// Ids of notes and chats that are gone for good
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub roadmaps: Vec<Roadmap>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub roadmap_templates: Option<Vec<SavedTemplate>>,
+    /// Rows of the other plans by table
+    #[serde(skip_serializing_if = "Records::is_empty")]
+    pub records: Records,
+    /// Everything is in here, so what is missing is gone
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub complete: bool,
+    /// The last sync that replaced something
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sync_rev: Option<i64>,
+    /// Ids of notes, chats, roadmaps and records that are gone for good
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub removed: Vec<String>,
     /// How many items an import brought in
@@ -113,11 +129,17 @@ pub struct Changes {
 pub struct Vault {
     pub(crate) pool: SqlitePool,
     pub(crate) dir: PathBuf,
+    pub(crate) sync: Arc<Live>,
 }
 
 impl Vault {
     /// Opens `dir/vault.sqlite`, creating it on first use.
     pub async fn open(dir: &Path) -> Result<Self> {
+        Self::open_with(dir, Box::new(crate::sync::NoKeys)).await
+    }
+
+    /// `keys` remembers the keys of encrypted backup folders outside the vault.
+    pub async fn open_with(dir: &Path, keys: Box<dyn crate::sync::KeyStore>) -> Result<Self> {
         std::fs::create_dir_all(dir.join("attachments"))?;
         let options = SqliteConnectOptions::new()
             .filename(dir.join("vault.sqlite"))
@@ -127,7 +149,8 @@ impl Vault {
         // One connection puts all writes in order
         let pool = SqlitePoolOptions::new().max_connections(1).connect_with(options).await?;
         sqlx::migrate!("../../migrations").run(&pool).await.map_err(|e| Error::Db(e.into()))?;
-        Ok(Self { pool, dir: dir.to_path_buf() })
+        crate::sync::watch(&mut *pool.acquire().await?).await?;
+        Ok(Self { pool, dir: dir.to_path_buf(), sync: Arc::new(Live::new(keys)) })
     }
 
     pub async fn load(&self) -> Result<Changes> {
@@ -140,7 +163,12 @@ impl Vault {
             events: Some(crate::calendar::all(&mut c).await?),
             notifications: Some(crate::notifications::all(&mut c).await?),
             threads: crate::chats::all(&mut c).await?,
+            roadmaps: crate::planning::roadmap::all(&mut c).await?,
+            roadmap_templates: Some(crate::planning::roadmap::templates(&mut c).await?),
+            records: crate::planning::records::all(&mut c).await?,
             settings: Some(settings(&mut c).await?),
+            complete: true,
+            sync_rev: Some(crate::sync::rev(&mut c).await?),
             ..Default::default()
         })
     }

@@ -11,11 +11,14 @@ import type {
   FolderRecord,
   NoteRecord,
   NotificationRecord,
+  RoadmapTemplateRecord,
   SpaceRecord,
   TaskRecord,
   ThreadRecord,
   Writes,
 } from '../contracts'
+import type { RoadmapDocument } from '../../features/planning/roadmap/types'
+import { dropRows, mergeRows, noRecords, withChildren, type PlanTables, type Records, type Table } from '../../features/planning/records'
 
 /* A small vault in memory with the design's sample data, so the interface runs with only Node.
    It follows the desktop service closely enough to click through every screen. Nothing is kept. */
@@ -104,6 +107,10 @@ let threads: ThreadRecord[] = sample.FIXTURE_THREADS.map((t) => ({
     proposals: (m.proposals ?? []).map((p) => ({ ...p, diffBefore: p.diffBefore ?? null })),
   })),
 }))
+
+let roadmaps: RoadmapDocument[] = []
+let templates: RoadmapTemplateRecord[] = []
+let records = noRecords()
 
 const note = (id: string) => {
   const found = notes.find((n) => n.id === id)
@@ -194,7 +201,11 @@ const answers: { [M in keyof Writes]: (params: Writes[M]) => Changes } = {
     notes = notes.map((n) => (moved.has(n.id) ? { ...n, spaceId: into, position: n.position && n.position + (n.folderId ? 0 : last) } : n))
     tasks = tasks.map(move)
     events = events.map(move)
-    return { spaces: [...spaces], folders, notes: notes.filter((n) => moved.has(n.id)), tasks: liveTasks(), events: shownEvents() }
+    const plans = new Set(roadmaps.filter((r) => r.spaceId === id).map((r) => r.id))
+    roadmaps = roadmaps.map(move)
+    templates = templates.map(move)
+    records = { ...records, plans: records.plans.map(move) }
+    return { spaces: [...spaces], folders, notes: notes.filter((n) => moved.has(n.id)), tasks: liveTasks(), events: shownEvents(), roadmaps: roadmaps.filter((r) => plans.has(r.id)), roadmapTemplates: templates, records: { plans: records.plans } }
   },
   createFolder(f) {
     folders = [...folders, { ...f, position: Math.max(0, ...folders.map((x) => x.position)) + 1 }]
@@ -255,6 +266,42 @@ const answers: { [M in keyof Writes]: (params: Writes[M]) => Changes } = {
     events = events.filter((e) => e.id !== id)
     return { events: shownEvents() }
   },
+  saveRoadmap({ roadmap: plan }) {
+    const saved = { ...plan, updatedAt: now() }
+    roadmaps = [saved, ...roadmaps.filter((r) => r.id !== plan.id)]
+    return { roadmaps: [saved] }
+  },
+  deleteRoadmap({ id }) {
+    roadmaps = roadmaps.filter((r) => r.id !== id)
+    return { removed: [id] }
+  },
+  saveRoadmapTemplate(template) {
+    templates = [...templates.filter((t) => t.id !== template.id), template]
+    return { roadmapTemplates: templates }
+  },
+  deleteRoadmapTemplate({ id }) {
+    templates = templates.filter((t) => t.id !== id)
+    return { roadmapTemplates: templates }
+  },
+  changeRecords({ save, delete: gone }) {
+    const saved: Partial<Records> = {}
+    const put = <T extends Table>(table: T, record: PlanTables[T]) => {
+      records = { ...records, [table]: mergeRows<PlanTables[T]>(records[table], [record]) }
+      Object.assign(saved, { [table]: [...(saved[table] ?? []), record] })
+    }
+    save.forEach(({ table, record }) => put(table, record))
+    records = dropRows(records, withChildren(records, gone))
+    return { records: saved, removed: gone.map((k) => k.id) }
+  },
+  syncNow: () => ({}),
+  restoreBackup() {
+    throw new Error(DESKTOP_ONLY)
+  },
+  resolveConflict: () => ({}),
+  storeFile({ id, data }) {
+    files.set(id, data)
+    return {}
+  },
   markRead({ id, read }) {
     alerts = alerts.map((n) => (id === null || n.id === id ? { ...n, read } : n))
     return { notifications: alerts }
@@ -305,7 +352,7 @@ const stopped = new Set<string>()
 export const mockClient: Client = {
   desktop: false,
   async load() {
-    return { notes, spaces: [...spaces], folders, tasks: liveTasks(), events: shownEvents(), notifications: alerts, threads, settings }
+    return { notes, spaces: [...spaces], folders, tasks: liveTasks(), events: shownEvents(), notifications: alerts, threads, roadmaps, roadmapTemplates: templates, records, settings, complete: true, syncRev: 0 }
   },
   async write(method, params) {
     return answers[method](params)
@@ -329,6 +376,25 @@ export const mockClient: Client = {
   exportVault: () => Promise.reject(new Error(DESKTOP_ONLY)),
   importIcs: () => Promise.reject(new Error(DESKTOP_ONLY)),
   exportIcs: () => Promise.reject(new Error(DESKTOP_ONLY)),
+  syncState: async () => ({
+    config: {
+      auto: false,
+      contents: { notes: true, tasks: true, calendar: true, planning: true, attachments: true, preferences: false, ai: false },
+      spaces: null,
+      deviceName: 'Browser preview',
+    },
+    targets: [],
+    conflicts: [],
+    providers: [
+      { id: 'icloud', name: 'iCloud Drive', path: null },
+      { id: 'google', name: 'Google Drive', path: null },
+      { id: 'proton', name: 'Proton Drive', path: null },
+      { id: 'folder', name: 'Custom Folder', path: null },
+    ],
+  }),
+  changeSync: () => Promise.reject(new Error(DESKTOP_ONLY)),
+  backups: async () => [],
+  chooseFolder: () => Promise.reject(new Error(DESKTOP_ONLY)),
   readAttachment: async (id) => files.get(id) ?? '',
   openAttachment: () => Promise.reject(new Error(DESKTOP_ONLY)),
   openUrl: async (url) => void window.open(url, '_blank', 'noopener'),

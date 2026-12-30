@@ -12,7 +12,7 @@ export function wallClock(moment: Date, timezone: string): string {
   return parts.replace(' ', 'T')
 }
 
-export const todayIn = (timezone: string) => wallClock(new Date(), timezone).slice(0, 10)
+export const todayIn = (timezone: string, moment = new Date()) => wallClock(moment, timezone).slice(0, 10)
 
 /** The moment a wall clock in the zone shows this time */
 export function momentOf(day: string, time: string, timezone: string): Date {

@@ -11,6 +11,7 @@ import type {
 import { useVisuals } from '../../components/layout/AppShell'
 import { Button } from '../../components/primitives/Button'
 import { ImportSection, type ImportSectionProps } from './ImportSection'
+import { SyncSection, type SyncSectionProps } from './SyncSection'
 import { EmptyState } from '../../components/primitives/EmptyState'
 
 export type SettingsSectionId =
@@ -20,6 +21,7 @@ export type SettingsSectionId =
   | 'data'
   | 'shortcuts'
   | 'import'
+  | 'sync'
 
 const SECTIONS: { id: SettingsSectionId; label: string; index: string }[] = [
   { id: 'appearance', label: 'Appearance & Editor', index: '01' },
@@ -28,12 +30,14 @@ const SECTIONS: { id: SettingsSectionId; label: string; index: string }[] = [
   { id: 'data', label: 'Data & Portability', index: '04' },
   { id: 'shortcuts', label: 'Keyboard Shortcuts', index: '05' },
   { id: 'import', label: 'Import Notes', index: '06' },
+  { id: 'sync', label: 'Sync & Backup', index: '07' },
 ]
 
 export interface SettingsViewProps {
   state?: ViewState
   initialSection?: SettingsSectionId
   imports: ImportSectionProps
+  sync: SyncSectionProps
   preferences: UserPreferences
   themeMode?: 'ink' | 'paper'
   agents?: AgentRuntimeInfo[]
@@ -52,6 +56,7 @@ export function SettingsView({
   state = 'ready',
   initialSection = 'appearance',
   imports,
+  sync,
   preferences,
   themeMode = 'ink',
   agents = [],
@@ -504,6 +509,8 @@ export function SettingsView({
           )}
 
           {activeSection === 'import' && <ImportSection {...imports} />}
+
+          {activeSection === 'sync' && <SyncSection {...sync} />}
 
           {activeSection === 'shortcuts' && (
             <section className="rn-settings-group" aria-label="Keyboard shortcuts">

@@ -96,6 +96,7 @@ async fn claude_reads_proposes_and_writes_after_approval() {
     for (id, title, content) in [("n", "Plan", "first"), ("s", "Secret", "hidden words")] {
         ask(&v, "createNote", json!({ "id": id, "spaceId": "space-work", "folderId": null, "title": title, "content": content })).await;
     }
+    ask(&v, "updateNote", json!({ "id": "s", "patch": { "trashed": true } })).await;
     let shown = Mutex::new(Vec::new());
     let on = |u: Update| if let Update::Text { text, .. } = u { shown.lock().unwrap().push(text) };
     agents.send(&v, prompt("do it", json!([{ "kind": "note", "id": "n", "label": "Plan" }])), on).await.unwrap();
@@ -105,7 +106,7 @@ async fn claude_reads_proposes_and_writes_after_approval() {
     assert_eq!(m.content, "Turn 1.\n\nTurn 2.");
     assert!(shown.lock().unwrap().iter().all(|s| !s.contains('`')));
     let log = sent(&work);
-    assert!(log[0].contains("first") && log[1].contains("No note “Secret” was shared") && !log.concat().contains("hidden words"));
+    assert!(log[0].contains("first") && log[1].contains("There is no note “Secret”") && !log.concat().contains("hidden words"));
     assert_eq!(m.proposals.len(), 2);
     assert_eq!(v.note("n").await.unwrap().content, "first");
     let done = ask(&v, "resolveProposals", json!({ "messageId": m.id, "proposalId": null, "approve": true })).await;
@@ -220,4 +221,256 @@ async fn agent_tools_enforce_scope_and_read_only_mode() {
     let _ = agents.send(&v, ro_prompt, |_| {}).await;
     let ro_msg = v.thread("c-ro").await.unwrap().messages.pop().unwrap();
     assert!(ro_msg.proposals.is_empty());
+}
+
+const ROADMAP_AGENT: &str = r#"
+import sys, json
+def out(m): print(json.dumps(m), flush=True)
+for line in sys.stdin:
+    m = json.loads(line)
+    if m["type"] == "control_request" and m["request"]["subtype"] == "initialize":
+        out({"type":"control_response","response":{"subtype":"success","request_id":m["request_id"],"response":{"models":[{"value":"m1","displayName":"M1","supportsEffort":False}]}}})
+    else:
+        open("log", "a").write(json.dumps(m["message"]["content"][0]["text"]) + "\n")
+        out({"type":"system","subtype":"init","session_id":"s-rm"})
+        calls = [{
+            "tool": "create_roadmap",
+            "title": "Rust 90-Day Plan",
+            "summary": "Learn Rust step by step",
+            "stages": [
+                {"title": "Foundations", "start_date": "2027-01-01", "end_date": "2027-01-21", "notes": ["Rust Notes"], "tasks": ["Read chapters 1-6"]},
+                {"title": "SQLite Project", "start_date": "2027-01-22", "end_date": "2027-02-28", "depends_on": ["Foundations"], "stages": [{"title": "Schema", "tasks": ["Design tables"]}]}
+            ],
+            "milestones": [{"title": "First CLI shipped", "date": "2027-02-28", "stage": "SQLite Project"}]
+        }]
+        text = "Taslak hazır.\n```rnote\n%s\n```" % json.dumps({"calls": calls})
+        out({"type":"assistant","message":{"id":"m-rm","content":[{"type":"text","text":text}]}})
+        out({"type":"result","subtype":"success","is_error":False})
+"#;
+
+#[tokio::test]
+async fn agent_proposes_roadmap_draft_and_writes_only_after_approval() {
+    let (v, agents, work) = setup("claude", ROADMAP_AGENT).await;
+    ask(&v, "createNote", json!({ "id": "n-rust", "spaceId": "space-work", "folderId": null, "title": "Rust Notes", "content": "ownership & traits" })).await;
+
+    agents
+        .send(&v, prompt("90 günlük Rust roadmap oluştur", json!([{ "kind": "note", "id": "n-rust", "label": "Rust Notes" }])), |_| {})
+        .await
+        .unwrap();
+
+    // Nothing written to roadmaps or tasks before user approval
+    assert!(v.load().await.unwrap().roadmaps.is_empty());
+    assert!(v.tasks().await.unwrap().is_empty());
+
+    let msg = v.thread("c").await.unwrap().messages.pop().unwrap();
+    assert_eq!(msg.proposals.len(), 1);
+    assert_eq!(msg.proposals[0].kind, "create_roadmap");
+
+    // Approve -> roadmap with 3 stages, dependency, milestone, linked note, and 2 tasks are saved
+    let done = ask(&v, "resolveProposals", json!({ "messageId": msg.id, "proposalId": null, "approve": true })).await;
+    let rm = &done["roadmaps"][0];
+    assert_eq!(rm["title"], "Rust 90-Day Plan");
+    assert_eq!(rm["stages"].as_array().unwrap().len(), 3);
+    assert_eq!(rm["milestones"].as_array().unwrap().len(), 1);
+    assert_eq!(done["tasks"].as_array().unwrap().len(), 2);
+
+    // Passing @plan mention shares the roadmap text with the agent
+    let rm_id = rm["id"].as_str().unwrap().to_string();
+    agents
+        .send(&v, prompt("planı incele", json!([{ "kind": "plan", "id": rm_id, "label": "Rust 90-Day Plan" }])), |_| {})
+        .await
+        .unwrap();
+    let log = sent(&work);
+    assert!(log.last().unwrap().contains("Rust 90-Day Plan") && log.last().unwrap().contains("First CLI shipped"));
+}
+
+/// Answers with the blocks of calls in the file “calls”, one for each turn, then with a last word
+const SCRIPTED: &str = r#"
+import sys, json
+def out(m): print(json.dumps(m), flush=True)
+turns = 0
+for line in sys.stdin:
+    m = json.loads(line)
+    if m["type"] == "control_request":
+        out({"type":"control_response","response":{"subtype":"success","request_id":m["request_id"],"response":{"models":[]}}})
+        continue
+    open("log", "a").write(json.dumps(m["message"]["content"][0]["text"]) + "\n")
+    blocks = json.load(open("calls"))
+    text = "```rnote\n%s\n```" % json.dumps({"calls": blocks[turns]}) if turns < len(blocks) else "Done."
+    turns += 1
+    out({"type":"system","subtype":"init","session_id":"s3"})
+    out({"type":"assistant","message":{"id":"m%d" % turns,"content":[{"type":"text","text":text}]}})
+    out({"type":"result","subtype":"success","is_error":False})
+"#;
+
+/// Sends one message that attaches nothing and gives back the proposals
+async fn run(v: &Vault, agents: &Agents, work: &Path, blocks: Value) -> (String, Vec<rnote_core::chats::Proposal>) {
+    std::fs::write(work.join("calls"), blocks.to_string()).unwrap();
+    let _ = std::fs::remove_file(work.join("log"));
+    agents.send(v, prompt("go", json!([])), |_| {}).await.unwrap();
+    let m = v.thread("c").await.unwrap().messages.pop().unwrap();
+    println!("{:?}", m.trace);
+    (m.id, m.proposals)
+}
+
+async fn approve(v: &Vault, message: &str) -> Value {
+    ask(v, "resolveProposals", json!({ "messageId": message, "proposalId": null, "approve": true })).await
+}
+
+#[tokio::test]
+async fn every_note_can_be_read_without_attaching_it() {
+    let (v, agents, work) = setup("claude", SCRIPTED).await;
+    ask(&v, "createNote", json!({ "id": "a", "spaceId": "space-work", "folderId": null, "title": "Alpha", "content": "needle [[Beta]]" })).await;
+    ask(&v, "createNote", json!({ "id": "b", "spaceId": "space-work", "folderId": null, "title": "Beta", "content": "old" })).await;
+    ask(&v, "createTask", json!({ "id": "t", "spaceId": "space-work", "title": "Private task" })).await;
+    let blocks = json!([
+        [{ "tool": "list_notes" }, { "tool": "search_notes", "query": "needle" }, { "tool": "read_note", "note": "Beta" }, { "tool": "get_backlinks", "note": "Beta" }, { "tool": "list_tasks" }],
+        [{ "tool": "update_note", "note": "Beta", "append": "new" }]
+    ]);
+    let (id, proposals) = run(&v, &agents, &work, blocks).await;
+    let log = sent(&work);
+    assert!(log[1].contains("Alpha") && log[1].contains("needle") && log[1].contains("old"));
+    assert!(log[1].contains("No tasks were shared") && !log.concat().contains("Private task"));
+    assert_eq!(proposals.len(), 1);
+    approve(&v, &id).await;
+    assert_eq!(v.note("b").await.unwrap().content, "old\n\nnew");
+}
+
+#[tokio::test]
+async fn agents_create_and_change_plans_of_every_kind() {
+    let (v, agents, work) = setup("claude", SCRIPTED).await;
+    ask(&v, "createNote", json!({ "id": "n", "spaceId": "space-work", "folderId": null, "title": "Lecture", "content": "" })).await;
+    let blocks = json!([[
+        { "tool": "create_plan", "kind": "sport", "title": "Strength", "targets": { "calories": 2500, "protein": 150 }, "add": {
+            "workouts": [
+                { "date": "2027-01-04", "title": "Push", "duration": 60, "exercise_sets": [{ "exercise": "Bench", "sets": 3, "repetitions": 8, "weight": 60 }, { "exercise": "Dips", "repetitions": 10 }] },
+                { "date": "2027-01-05", "title": "Rest", "status": "rest" }
+            ],
+            "meals": [{ "date": "2027-01-04", "meal_type": "lunch", "name": "Chicken", "calories": 600, "protein": 45.5 }],
+            "sport_daily": [{ "date": "2027-01-04", "weight": 80 }]
+        } },
+        { "tool": "create_plan", "kind": "academic", "title": "Spring", "daily_minutes": 90, "add": { "courses": [{ "name": "Physics", "notes": ["Lecture"], "course_topics": [{ "title": "Optics" }], "course_schedule": [{ "weekday": 1, "start_time": "09:00", "end_time": "10:30" }], "exams": [{ "title": "Midterm", "date": "2027-03-01", "reminder": 7 }], "study_sessions": [{ "date": "2027-01-02", "duration": 25 }] }] } },
+        { "tool": "create_plan", "kind": "habit", "title": "Habits", "add": { "habits": [{ "title": "Read", "schedule": [1, 3], "habit_entries": [{ "date": "2027-01-04" }] }] } },
+        { "tool": "create_plan", "kind": "goals", "title": "Year", "add": { "goals": [{ "title": "Run", "goals": [{ "title": "5k", "progress": 40 }], "goal_milestones": [{ "title": "First race", "due_date": "2027-05-01" }] }] } },
+        { "tool": "create_plan", "kind": "reading", "title": "Books", "add": { "books": [{ "title": "Dune", "pages_total": 600, "status": "finished", "book_quotes": [{ "content": "Fear", "page": 8 }], "reading_entries": [{ "date": "2027-01-01", "pages_read": 30 }] }] } },
+        { "tool": "create_plan", "kind": "mindnotes", "title": "Ideas", "add": { "mind_cards": [{ "content": "Root", "ref": "r" }, { "content": "Leaf" }, { "content": "Leaf two", "tags": ["x"] }], "mind_edges": [{ "from": "r", "to": "Leaf", "label": "to" }, { "from": "Root", "to": "Leaf two" }] } }
+    ]]);
+    let (id, proposals) = run(&v, &agents, &work, blocks).await;
+    assert_eq!(sent(&work).len(), 1, "no call may fail");
+    assert_eq!(proposals.len(), 6);
+    for p in &proposals {
+        println!("{} | {} | {}\n{}\n", p.title, p.target_label, p.summary, p.diff_after);
+    }
+    assert!(proposals[0].diff_after.contains("Bench") && proposals[0].diff_after.contains("×3"));
+    assert!(v.load().await.unwrap().records["plans"].is_empty());
+    let done = approve(&v, &id).await;
+    let rows = &done["records"];
+    assert_eq!(rows["plans"].as_array().unwrap().len(), 6);
+    assert_eq!(rows["exercise_sets"].as_array().unwrap().len(), 4);
+    let plan = |title: &str| rows["plans"].as_array().unwrap().iter().find(|p| p["title"] == title).unwrap().clone();
+    assert_eq!(plan("Strength")["settings"]["targets"]["calories"], 2500);
+    assert_eq!(plan("Spring")["settings"]["dailyMinutes"], 90);
+    assert_eq!(rows["courses"][0]["noteIds"], json!(["n"]));
+    assert_eq!(rows["books"][0]["pagesCurrent"], 600);
+    assert_eq!(rows["sport_daily"][0]["id"], format!("{}:2027-01-04", plan("Strength")["id"].as_str().unwrap()));
+    let goals = rows["goals"].as_array().unwrap();
+    assert!(goals[1]["parentId"] == goals[0]["id"] && goals[1]["auto"] == false && goals[0]["auto"] == true);
+    let cards = rows["mind_cards"].as_array().unwrap();
+    assert!(cards[0]["x"] != cards[1]["x"] && cards[1]["x"] == cards[2]["x"] && cards[1]["y"] != cards[2]["y"]);
+
+    // Changing it: a field, a new set in an old workout, the same day again, and a deleted workout
+    let find = |table: &str, name: &str| rows[table].as_array().unwrap().iter().find(|r| r["title"] == name || r["name"] == name).unwrap()["id"].clone();
+    let blocks = json!([
+        [{ "tool": "list_plans" }, { "tool": "read_plan", "plan": "strength", "from": "2027-01-04", "to": "2027-01-04" }],
+        [{ "tool": "change_plan", "plan": "Strength", "title": "Power", "targets": { "protein": 160 },
+            "add": { "exercise_sets": [{ "workout_id": find("workouts", "Push"), "exercise": "Dips", "repetitions": 12 }], "sport_daily": [{ "date": "2027-01-04", "water": 2000 }] },
+            "change": { "meals": [{ "id": find("meals", "Chicken"), "calories": 650 }] },
+            "remove": { "workouts": [find("workouts", "Rest")] } }]
+    ]);
+    let (id, proposals) = run(&v, &agents, &work, blocks).await;
+    let log = sent(&work);
+    assert!(log[1].contains("Ideas") && log[1].contains("Push") && log[1].contains("Bench") && !log[1].contains("2027-01-05"));
+    assert_eq!((log.len(), proposals.len()), (2, 1));
+    println!("{}\n{:?}\n{}", proposals[0].summary, proposals[0].diff_before, proposals[0].diff_after);
+    assert!(proposals[0].diff_before.as_ref().unwrap().contains("Chicken · calories 600"));
+    let changed = approve(&v, &id).await;
+    assert_eq!(changed["removed"], json!([find("workouts", "Rest")]));
+    let all = v.load().await.unwrap().records;
+    let plan = all["plans"].iter().find(|p| p["title"] == "Power").unwrap();
+    assert_eq!(plan["settings"]["targets"], json!({ "calories": 2500, "protein": 160 }));
+    assert_eq!((all["workouts"].len(), all["exercise_sets"].len(), all["meals"][0]["calories"].clone()), (1, 5, json!(650)));
+    assert_eq!((all["sport_daily"].len(), all["sport_daily"][0]["water"].clone(), all["sport_daily"][0]["weight"].clone()), (1, json!(2000), json!(80.0)));
+}
+
+#[tokio::test]
+async fn wrong_plan_calls_are_explained_and_stale_ones_refused() {
+    let (v, agents, work) = setup("claude", SCRIPTED).await;
+    let sport = |add: Value| json!({ "tool": "create_plan", "kind": "sport", "title": "S", "add": add });
+    let blocks = json!([[
+        sport(json!({ "workouts": [{ "date": "4 Jan", "title": "A" }] })),
+        sport(json!({ "workouts": [{ "date": "2027-01-04" }] })),
+        sport(json!({ "workouts": [{ "date": "2027-01-04", "title": "A", "duration": "long" }] })),
+        sport(json!({ "workouts": [{ "date": "2027-01-04", "title": "A", "status": "maybe" }] })),
+        sport(json!({ "workouts": [{ "date": "2027-01-04", "title": "A", "place": "gym" }] })),
+        sport(json!({ "habits": [{ "title": "A" }] })),
+        sport(json!({ "settings": [] })),
+        { "tool": "create_plan", "kind": "roadmap", "title": "S" },
+        { "tool": "change_plan", "plan": "Nothing", "title": "S" }
+    ]]);
+    let (_, proposals) = run(&v, &agents, &work, blocks).await;
+    let answer = sent(&work).pop().unwrap();
+    println!("{answer}");
+    assert!(proposals.is_empty());
+    for part in ["a date like", "workouts.title is missing", "a whole number", "out of range", "no field place", "has no habits", "no table settings", "create_roadmap", "no plan “Nothing”"] {
+        assert!(answer.contains(part), "{part}");
+    }
+
+    let (id, _) = run(&v, &agents, &work, json!([[sport(json!({ "workouts": [{ "date": "2027-01-04", "title": "A", "exercise_sets": [{ "exercise": "Squat" }] }] }))]])).await;
+    approve(&v, &id).await;
+    let mut workout = v.load().await.unwrap().records["workouts"][0].clone();
+    let change = json!([[{ "tool": "change_plan", "plan": "S", "change": { "workouts": [{ "id": workout["id"], "title": "B" }] } }]]);
+    let (id, _) = run(&v, &agents, &work, change).await;
+    // Another field may change meanwhile, the same one may not
+    workout["duration"] = 30.into();
+    ask(&v, "changeRecords", json!({ "save": [{ "table": "workouts", "record": workout }], "delete": [] })).await;
+    approve(&v, &id).await;
+    let now = v.load().await.unwrap().records["workouts"][0].clone();
+    assert_eq!((now["title"].clone(), now["duration"].clone()), (json!("B"), json!(30)));
+    let change = json!([[{ "tool": "change_plan", "plan": "S", "change": { "workouts": [{ "id": workout["id"], "title": "C" }] } }]]);
+    let (id, _) = run(&v, &agents, &work, change).await;
+    workout["title"] = "Mine".into();
+    ask(&v, "changeRecords", json!({ "save": [{ "table": "workouts", "record": workout }], "delete": [] })).await;
+    assert!(v.resolve_proposals(&id, None, true).await.unwrap_err().to_string().contains("has changed"));
+    assert_eq!(v.load().await.unwrap().records["workouts"][0]["title"], "Mine");
+
+    // What lies in a deleted workout is named too, so the screen drops it
+    let (id, _) = run(&v, &agents, &work, json!([[{ "tool": "change_plan", "plan": "S", "remove": { "workouts": [workout["id"]] } }]])).await;
+    assert_eq!(approve(&v, &id).await["removed"].as_array().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn agents_change_a_roadmap_in_place() {
+    let (v, agents, work) = setup("claude", SCRIPTED).await;
+    let create = json!([[{ "tool": "create_roadmap", "title": "Trip", "stages": [{ "title": "Plan", "tasks": ["Book"] }, { "title": "Go", "depends_on": ["Plan"], "stages": [{ "title": "Fly" }] }], "milestones": [{ "title": "Leave", "date": "2027-02-01", "stage": "Go" }] }]]);
+    let (id, _) = run(&v, &agents, &work, create).await;
+    let old = approve(&v, &id).await["roadmaps"][0].clone();
+    let change = json!([[{ "tool": "change_roadmap", "roadmap": "Trip",
+        "add": [{ "title": "Pack", "parent": "Plan", "depends_on": ["Plan"] }],
+        "change": [{ "stage": "Plan", "status": "done", "end_date": "2027-01-10", "tasks": ["Pay"] }],
+        "remove": ["Go"], "change_milestones": [{ "milestone": "Leave", "date": "2027-02-03" }] }]]);
+    let (id, proposals) = run(&v, &agents, &work, change.clone()).await;
+    println!("{}\n{:?}\n{}", proposals[0].summary, proposals[0].diff_before, proposals[0].diff_after);
+    let new = approve(&v, &id).await["roadmaps"][0].clone();
+    assert_eq!(new["id"], old["id"]);
+    let titles: Vec<&str> = new["stages"].as_array().unwrap().iter().map(|s| s["title"].as_str().unwrap()).collect();
+    assert_eq!(titles, ["Plan", "Pack"]);
+    assert_eq!((new["stages"][0]["id"].clone(), new["stages"][0]["progress"].clone()), (old["stages"][0]["id"].clone(), json!(100)));
+    assert_eq!(new["stages"][0]["taskIds"].as_array().unwrap().len(), 2);
+    assert_eq!((new["milestones"][0]["targetDate"].clone(), new["milestones"][0]["stageId"].clone()), (json!("2027-02-03"), Value::Null));
+
+    // The user edited it while the change was waiting
+    let (id, _) = run(&v, &agents, &work, json!([[{ "tool": "change_roadmap", "roadmap": "Trip", "title": "Holiday" }]])).await;
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    ask(&v, "saveRoadmap", json!({ "roadmap": new })).await;
+    assert!(v.resolve_proposals(&id, None, true).await.is_err());
 }

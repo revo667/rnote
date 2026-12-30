@@ -119,6 +119,16 @@ pub async fn export_ics(app: AppHandle, vault: State<'_, Vault>) -> Result<Optio
     Ok(Some(path.to_string_lossy().into_owned()))
 }
 
+/// For a backup. `start` is where the dialog opens.
+#[tauri::command]
+pub async fn choose_folder(app: AppHandle, start: Option<String>) -> Option<String> {
+    let mut dialog = app.dialog().file().set_title("Choose where the rnote folder goes");
+    if let Some(start) = start {
+        dialog = dialog.set_directory(start);
+    }
+    pick_folder(dialog).await.map(|p| p.to_string_lossy().into_owned())
+}
+
 fn open(target: &std::ffi::OsStr) -> Result<()> {
     #[cfg(target_os = "macos")]
     let program = "/usr/bin/open";

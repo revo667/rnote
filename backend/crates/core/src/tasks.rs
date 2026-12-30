@@ -126,7 +126,7 @@ fn pair(old: &[Task], lines: &[TaskLine]) -> Vec<Option<usize>> {
 /// Makes the tasks of a note match its checkbox lines. Dates and priority survive edits. Says if anything changed.
 pub(crate) async fn sync(c: &mut SqliteConnection, note_id: &str) -> Result<bool> {
     let note = crate::notes::one(c, note_id).await?;
-    let sql = format!("{TASK} WHERE t.note_id = ? AND t.position IS NOT NULL AND t.deleted_at IS NULL ORDER BY t.position");
+    let sql = format!("{TASK} WHERE t.note_id = ? AND t.position IS NOT NULL AND t.deleted_at IS NULL ORDER BY t.position, t.id");
     let old: Vec<Task> = sqlx::query_as(sqlx::AssertSqlSafe(sql)).bind(note_id).fetch_all(&mut *c).await?;
     let lines = text::task_lines(&note.content);
     let pairs = pair(&old, &lines);

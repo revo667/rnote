@@ -6,6 +6,7 @@ export type ViewId =
   | 'tasks'
   | 'calendar'
   | 'ai'
+  | 'planning'
   | 'search'
   | 'notifications'
   | 'settings'
@@ -210,6 +211,8 @@ export interface CalendarEventItem {
   id: string
   /** The stored event. Repeats and events over several days share it. */
   eventId: string
+  /** Set when this is a date of a plan and not an event */
+  planId?: string
   allDay?: boolean
   repeats?: boolean
   title: string
@@ -249,7 +252,7 @@ export interface AgentRuntimeInfo {
 
 export interface ContextMention {
   id: string
-  kind: 'note' | 'task' | 'event'
+  kind: 'note' | 'task' | 'event' | 'plan'
   label: string
   meta: string
 }
@@ -258,6 +261,10 @@ export type ProposedChangeKind =
   | 'create_task'
   | 'schedule_event'
   | 'update_note'
+  | 'create_roadmap'
+  | 'update_roadmap'
+  | 'create_plan'
+  | 'update_plan'
 
 export type ProposedChangeStatus = 'pending' | 'approved' | 'dismissed'
 

@@ -30,6 +30,12 @@ Open source, local-first, with a Rust core.
 - **Spaces and folders** with their own icon and color. Drag to sort or move them, or pick several with `⌥`-click and move them together.
 - **Tasks** that live in your notes: a `- [ ]` line in a note and the task in Tasks and Calendar are the same record.
 - **Calendar** with `.ics` import and export, and reminders.
+- **Planning** with seven kinds of plans, as many of each as you like:
+  - *Mindnotes*, a dotted board without edges for small cards and the lines between them. A card can become a note, a task, an event or a stage of a roadmap.
+  - *Sport Plan* for workouts, meals, weight and your own targets, *Academic Plan* for courses, lessons, exams and a focus timer, *Habit Tracker*, *Goals* and *Reading*.
+  - *Roadmap*: stages, milestones and dependencies as a timeline, a board, a list or a progress report.
+  - Plans link to your notes and tasks, their dates show in Calendar, and you pick which ones appear on Today.
+- **Sync & Backup**, off until you turn it on, through a folder of iCloud Drive, Google Drive, Proton Drive or any other folder.
 - **Search** over notes, tasks and events, also with Turkish letters.
 - **Import** from Obsidian, Apple Notes, Notion, Evernote, Bear, Google Keep, and Markdown, text or HTML files.
 - **AI, if you want it**, through the CLI agents already on your computer. It proposes changes, and nothing is saved until you apply them.
@@ -60,11 +66,23 @@ The vault is `~/Library/Application Support/com.revo667.rnote/vault.sqlite`, wit
 - Each app gets its own folder in the space you choose. Importing again skips notes that did not change.
 - macOS asks once whether rnote may read Apple Notes. Locked notes stay out, and checklists arrive as plain lists because Apple Notes does not hand over the check marks.
 
+**Sync & Backup** is in Settings → Sync & Backup. rnote writes to a folder, and the provider's own app uploads it. There is no sign-in and no rnote server.
+
+- Back up to as many folders as you like. One of them can also sync both ways with your other Macs.
+- The open vault never moves to the folder. rnote writes changes and full copies next to each other in `rnote/`, and leaves out files that have not arrived completely.
+- When something was changed on two devices, both versions are kept until you choose.
+- Restoring first makes a safety copy of the vault as it is.
+- With a password the folder is encrypted (XChaCha20-Poly1305, Argon2id). The password is stored nowhere and cannot be recovered, the key made from it is in the Keychain.
+- rnote can tell that a file was written to the folder, not that the provider has uploaded it.
+- Sign-ins of the AI tools and paths on your Mac are never written there.
+
 ## AI agents
 
 rnote looks for `claude`, `codex`, `agy` and `copilot` in the `PATH` of your login shell and uses the account you signed in with there. If one is not found, choose its file in Settings → Local CLI Agents.
 
-- An agent can read only what you attach with `@`. "All notes", "All open tasks" and "Whole calendar" let it search those. What it reads goes to that agent's provider.
+- An agent can look up and read every note and plan, except notes in the Trash. Plans can hold health data. What it reads goes to that agent's provider.
+- It reads tasks and the calendar only when you attach them with `@`. "All open tasks" and "Whole calendar" open all of them.
+- It can propose notes, tasks, events, roadmaps and plans of every kind, and changes to notes, roadmaps and plans. Nothing is saved before you approve it. It cannot delete a whole plan.
 - It cannot write to the vault. rnote refuses the agents' own permission requests.
 - MCP servers you set up yourself in Codex, Antigravity or Copilot are not switched off.
 
@@ -79,7 +97,7 @@ npm test             # frontend unit tests, then the Rust tests
 
 | Folder | Contents |
 |---|---|
-| `backend/crates/core` | SQLite vault: notes, links, tasks, calendar, search, reminders, import and export |
+| `backend/crates/core` | SQLite vault: notes, links, tasks, calendar, planning, search, reminders, import, export and sync |
 | `backend/crates/agents` | Finds the CLI agents and runs the chats |
 | `backend/migrations` | Database schema |
 | `src-tauri/` | Window, menu, commands, reminders and packaging |

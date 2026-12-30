@@ -30,6 +30,7 @@ export function Dialog({
     // The close button comes first in the markup; a field is where typing should go.
     const panel = panelRef.current
     const focusable =
+      panel?.querySelector<HTMLElement>('[data-dialog-focus="true"]') ??
       panel?.querySelector<HTMLElement>('input:not(:disabled), textarea:not(:disabled), select:not(:disabled)') ??
       panel?.querySelector<HTMLElement>('button:not(:disabled), [tabindex]:not([tabindex="-1"])')
     focusable?.focus()

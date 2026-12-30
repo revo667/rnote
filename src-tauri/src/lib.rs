@@ -1,5 +1,6 @@
 mod commands;
 mod reminders;
+mod sync;
 
 use rnote_agents::Agents;
 use rnote_core::Vault;
@@ -75,7 +76,7 @@ pub fn run() {
         .plugin(tauri_plugin_notification::init())
         .setup(|app| {
             let dir = app.path().app_data_dir()?;
-            let vault = tauri::async_runtime::block_on(Vault::open(&dir))?;
+            let vault = tauri::async_runtime::block_on(Vault::open_with(&dir, sync::keys()))?;
             app.manage(Agents::new(dir.join("agents")));
             app.manage(vault);
             app.set_menu(menu(app.handle())?)?;
@@ -85,6 +86,7 @@ pub fn run() {
                 }
             });
             tauri::async_runtime::spawn(reminders::watch(app.handle().clone()));
+            tauri::async_runtime::spawn(sync::watch(app.handle().clone()));
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -102,6 +104,7 @@ pub fn run() {
             commands::export_vault,
             commands::import_ics,
             commands::export_ics,
+            commands::choose_folder,
             commands::open_attachment,
             commands::open_url,
             commands::detect_agents,

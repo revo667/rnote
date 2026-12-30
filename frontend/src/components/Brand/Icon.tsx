@@ -1,6 +1,8 @@
 import type { IconProps } from '../../design/types'
 
 const ICON_PATHS: Record<string, string> = {
+  planning: 'M3 3h6v5H3zM11 12h6v5h-6zM6 8v6.5h5M12 5h5M14.5 2.5v5',
+  roadmap: 'M2 17h4v-4h4V9h4M15 2l3 3-3 3-3-3z',
   today: 'M2 14h16M5 14a5 5 0 0 1 10 0M10 3v3M3 6l2 2M17 6l-2 2M6 17h8',
   notes: 'M4.5 2.5h7.5l3.5 3.5v11.5h-11zM12 2.5V6h3.5M7 9.5h6M7 12.5h6M7 15h4',
   tasks: 'M3.5 4.5h13v11h-13zM7 10.2l2.1 2.1L13.5 8',
